@@ -40,7 +40,7 @@ final class ZipRemoteReaderTests: XCTestCase {
         zip.append(contentsOf: [0, 0])
 
         let reader: ZipRemoteReader.RangeReader = { range in
-            zip.subdata(in: Int(range.lowerBound)...Int(range.upperBound))
+            zip.subdata(in: Int(range.lowerBound)..<(Int(range.upperBound) + 1))
         }
 
         let entries = try await ZipRemoteReader.listEntries(fileSize: UInt64(zip.count), readRange: reader)
