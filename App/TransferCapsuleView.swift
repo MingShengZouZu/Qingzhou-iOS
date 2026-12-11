@@ -27,9 +27,9 @@ struct TransferCapsuleButton: View {
                         .lineLimit(1)
                 } else {
                     ZStack(alignment: .topTrailing) {
-                        Image(systemName: "arrow.up.arrow.down")
+                        Image(systemName: "tray.and.arrow.down.fill")
                             .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(palette.onBackground)
+                            .foregroundStyle(palette.primary)
                         if !manager.tasks.isEmpty {
                             Circle()
                                 .fill(palette.tertiary)

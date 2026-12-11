@@ -13,12 +13,14 @@ packages:
     path: Packages/QingzhouDesignSystem
   QingzhouSMB:
     path: Packages/QingzhouSMB
+  QingzhouIndex:
+    path: Packages/QingzhouIndex
 
 settings:
   base:
     SWIFT_VERSION: "5.10"
-    MARKETING_VERSION: "0.2.1"
-    CURRENT_PROJECT_VERSION: "3"
+    MARKETING_VERSION: "0.3.0"
+    CURRENT_PROJECT_VERSION: "4"
     TARGETED_DEVICE_FAMILY: "1,2"
     SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
 
@@ -35,6 +37,7 @@ targets:
       - package: QingzhouCore
       - package: QingzhouDesignSystem
       - package: QingzhouSMB
+      - package: QingzhouIndex
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.qingzhou.smb

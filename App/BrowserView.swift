@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 import QingzhouCore
 import QingzhouDesignSystem
 import QingzhouSMB
+import QingzhouIndex
 
 struct BrowserView: View {
     let server: SmbServer
@@ -14,8 +15,15 @@ struct BrowserView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var sizeClass
 
-    @State private var currentPath: String = ""
+    @State private var currentPath: String
     @State private var rawItems: [SmbFileItem] = []
+
+    init(server: SmbServer, shareName: String, initialPath: String = "", session: AppSessionState) {
+        self.server = server
+        self.shareName = shareName
+        self.session = session
+        _currentPath = State(initialValue: SmbPathUtils.normalize(initialPath))
+    }
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var searchQuery = ""
@@ -75,6 +83,22 @@ struct BrowserView: View {
 
                 Spacer()
 
+                // Favorite current directory toggle
+                let isFav = FavoritesRepository.shared.isFavorite(
+                    serverId: server.id,
+                    shareName: shareName,
+                    path: currentPath
+                )
+                Button {
+                    FavoritesRepository.shared.toggle(server: server, shareName: shareName, path: currentPath)
+                } label: {
+                    Image(systemName: isFav ? "star.fill" : "star")
+                        .foregroundStyle(isFav ? QingzhouCategoryAccent.folder : palette.onBackground)
+                        .frame(width: 34, height: 34)
+                        .background(.ultraThinMaterial, in: Circle())
+                }
+                .buttonStyle(.plain)
+
                 TransferCapsuleButton {
                     session.showTransfersSheet = true
                 }
@@ -111,7 +135,7 @@ struct BrowserView: View {
                     Divider()
                     Toggle("文件夹优先", isOn: $sortConfig.foldersFirst)
                 } label: {
-                    Image(systemName: "arrow.up.arrow.down")
+                    Image(systemName: "line.3.horizontal.decrease.circle")
                         .frame(width: 34, height: 34)
                         .background(.ultraThinMaterial, in: Circle())
                 }
@@ -351,11 +375,13 @@ struct BrowserView: View {
             handleTap(item)
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: iconName(for: item))
-                    .font(.title3)
-                    .foregroundStyle(accent)
-                    .frame(width: 40, height: 40)
-                    .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                SmbThumbnailView(
+                    server: server,
+                    shareName: shareName,
+                    item: item,
+                    size: 40,
+                    cornerRadius: 10
+                )
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.name)
@@ -388,11 +414,13 @@ struct BrowserView: View {
             handleTap(item)
         } label: {
             VStack(spacing: 8) {
-                Image(systemName: iconName(for: item))
-                    .font(.system(size: 30))
-                    .foregroundStyle(accent)
-                    .frame(width: 56, height: 56)
-                    .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                SmbThumbnailView(
+                    server: server,
+                    shareName: shareName,
+                    item: item,
+                    size: 56,
+                    cornerRadius: 14
+                )
 
                 Text(item.name)
                     .font(.caption.weight(.medium))
@@ -451,6 +479,7 @@ struct BrowserView: View {
             currentPath = item.path
             searchQuery = ""
         } else {
+            MediaIndexStore.shared.recordRecent(server: server, shareName: shareName, item: item)
             TransferManager.shared.enqueueDownload(server: server, shareName: shareName, item: item)
             flashNotice("已开始下载「\(item.name)」（影音/文档页内预览将在 Phase 3~4 接入）")
         }
@@ -478,6 +507,11 @@ struct BrowserView: View {
                 server: server,
                 shareName: shareName,
                 path: currentPath
+            )
+            MediaIndexStore.shared.indexDirectoryItems(
+                server: server,
+                shareName: shareName,
+                items: rawItems
             )
         } catch {
             errorMessage = error.localizedDescription

@@ -23,6 +23,10 @@ jobs:
         working-directory: Packages/QingzhouCore
         run: swift test
 
+      - name: Run QingzhouIndex FTS5 unit tests
+        working-directory: Packages/QingzhouIndex
+        run: swift test
+
       - name: Install XcodeGen
         run: brew install xcodegen
 

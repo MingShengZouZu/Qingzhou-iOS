@@ -2,14 +2,17 @@ import SwiftUI
 import UIKit
 import QingzhouCore
 import QingzhouDesignSystem
+import QingzhouIndex
 
 struct SettingsView: View {
     @AppStorage("qz_theme_mode") private var themeModeRaw: String = ThemeMode.system.rawValue
     @AppStorage("qz_reduce_motion") private var reduceMotion: Bool = false
     @AppStorage("qz_show_hidden_files") private var showHiddenFiles: Bool = false
+    @AppStorage("qz_enable_thumbnails") private var enableThumbnails: Bool = true
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var showDebugConsole = false
+    @State private var cacheClearedToast = false
 
     private var themeModeBinding: Binding<ThemeMode> {
         Binding(
@@ -50,14 +53,26 @@ struct SettingsView: View {
                     .padding(16)
                     .background(palette.surfaceLowest.opacity(0.86), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
 
-                    // Browser preferences
+                    // Browser & Index preferences
                     VStack(alignment: .leading, spacing: 14) {
-                        Text("文件浏览")
+                        Text("文件浏览与索引")
                             .font(.headline)
                             .foregroundStyle(palette.onBackground)
 
                         Toggle("显示隐藏文件（以 . 开头）", isOn: $showHiddenFiles)
                             .tint(palette.primary)
+
+                        Toggle("启用图片缩略图缓存", isOn: $enableThumbnails)
+                            .tint(palette.primary)
+
+                        HStack {
+                            Text("本地 FTS5 已索引文件")
+                                .foregroundStyle(palette.onSurfaceVariant)
+                            Spacer()
+                            Text("\(MediaIndexStore.shared.indexedFiles.count) 条")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(palette.onBackground)
+                        }
 
                         HStack {
                             Text("默认下载目录")
@@ -67,6 +82,17 @@ struct SettingsView: View {
                                 .font(.caption)
                                 .foregroundStyle(palette.onBackground)
                         }
+
+                        Button(cacheClearedToast ? "缩略图缓存已清空" : "清空本地缩略图缓存") {
+                            Task {
+                                await ThumbnailCache.shared.clearAll()
+                                cacheClearedToast = true
+                                try? await Task.sleep(for: .seconds(2))
+                                cacheClearedToast = false
+                            }
+                        }
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(palette.primary)
                     }
                     .padding(16)
                     .background(palette.surfaceLowest.opacity(0.86), in: RoundedRectangle(cornerRadius: 20, style: .continuous))

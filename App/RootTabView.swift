@@ -17,8 +17,13 @@ struct RootTabView: View {
 
             Group {
                 if let server = session.selectedServer, let share = session.activeShareName {
-                    BrowserView(server: server, shareName: share, session: session)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                    BrowserView(
+                        server: server,
+                        shareName: share,
+                        initialPath: session.activeInitialPath,
+                        session: session
+                    )
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
                 } else if let server = session.selectedServer {
                     SharesView(
                         server: server,
@@ -37,19 +42,13 @@ struct RootTabView: View {
                         }
                     )
                     .transition(.move(edge: .trailing).combined(with: .opacity))
+                } else if let category = session.activeHomeCategory {
+                    MediaCategoryView(type: category, session: session)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
                 } else {
                     switch session.activeTab {
                     case .home:
-                        HomeView(
-                            onOpenServer: { srv in
-                                withAnimation(effectiveReduceMotion ? nil : .easeInOut(duration: 0.22)) {
-                                    session.openServer(srv)
-                                }
-                            },
-                            onOpenTransfers: {
-                                session.showTransfersSheet = true
-                            }
-                        )
+                        HomeView(session: session)
                     case .devices:
                         DevicesView(
                             onOpenServer: { srv in

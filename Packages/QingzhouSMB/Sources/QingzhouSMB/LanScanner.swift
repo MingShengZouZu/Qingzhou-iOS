@@ -154,7 +154,8 @@ public final class LanScanner {
                     group.addTask {
                         let online = await Self.probeOnline(host: ip, port: 445, timeoutMillis: 550)
                         guard online else { return nil }
-                        let hostName = Self.reverseLookupHostname(forIPv4: ip)
+                        let nbName = Self.queryNetBIOSName(forIPv4: ip, timeoutMillis: 350)
+                        let hostName = nbName ?? Self.reverseLookupHostname(forIPv4: ip)
                         return (ip, hostName)
                     }
                 }
@@ -232,6 +233,81 @@ public final class LanScanner {
             return ip.isEmpty ? nil : ip
         }
         return nil
+    }
+
+    /// Queries Windows / Samba NetBIOS Name Service (UDP 137 NBSTAT) to retrieve the real machine name.
+    private nonisolated static func queryNetBIOSName(forIPv4 ip: String, timeoutMillis: Int) -> String? {
+        let sock = Darwin.socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+        guard sock >= 0 else { return nil }
+        defer { Darwin.close(sock) }
+
+        var tv = timeval(
+            tv_sec: timeoutMillis / 1000,
+            tv_usec: __darwin_suseconds_t((timeoutMillis % 1000) * 1000)
+        )
+        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = UInt16(137).bigEndian
+        guard inet_pton(AF_INET, ip, &addr.sin_addr) == 1 else { return nil }
+
+        // 50-byte NBSTAT wildcard (*) query packet
+        var packet: [UInt8] = [
+            0x13, 0x37,             // Transaction ID
+            0x00, 0x00,             // Flags: standard query
+            0x00, 0x01,             // Questions: 1
+            0x00, 0x00,             // Answer RRs
+            0x00, 0x00,             // Authority RRs
+            0x00, 0x00,             // Additional RRs
+            0x20,                   // Name length = 32
+            0x43, 0x4B,             // Encoded '*' (0x2A -> 'C','K')
+        ]
+        packet.append(contentsOf: Array(repeating: UInt8(0x41), count: 30)) // 15 padded NUL bytes ('A','A')
+        packet.append(contentsOf: [
+            0x00,                   // Name terminator
+            0x00, 0x21,             // Type: NBSTAT (33)
+            0x00, 0x01,             // Class: IN (1)
+        ])
+
+        let sent = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { saPtr in
+                Darwin.sendto(sock, packet, packet.count, 0, saPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard sent == packet.count else { return nil }
+
+        var buffer = [UInt8](repeating: 0, count: 1024)
+        let received = Darwin.recv(sock, &buffer, buffer.count, 0)
+        guard received > 57 else { return nil }
+
+        let numNames = Int(buffer[56])
+        var offset = 57
+        var fallbackName: String?
+
+        for _ in 0..<numNames {
+            guard offset + 18 <= received else { break }
+            let nameBytes = buffer[offset..<(offset + 15)]
+            let suffix = buffer[offset + 15]
+            let flags = (UInt16(buffer[offset + 16]) << 8) | UInt16(buffer[offset + 17])
+            offset += 18
+
+            let isGroup = (flags & 0x8000) != 0
+            guard !isGroup else { continue }
+
+            let candidate = String(bytes: nameBytes, encoding: .ascii)?
+                .trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters))
+            guard let candidate, !candidate.isEmpty else { continue }
+
+            if suffix == 0x20 || suffix == 0x00 {
+                return candidate
+            }
+            if fallbackName == nil {
+                fallbackName = candidate
+            }
+        }
+        return fallbackName
     }
 
     private nonisolated static func reverseLookupHostname(forIPv4 ip: String) -> String? {
