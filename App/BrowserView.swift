@@ -444,6 +444,11 @@ struct BrowserView: View {
     private func itemContextMenu(_ item: SmbFileItem) -> some View {
         if !item.isDirectory {
             Button {
+                session.officeViewer = FileViewerPayload(server: server, shareName: shareName, item: item)
+            } label: {
+                Label("用其他应用打开 / 预览", systemImage: "square.and.arrow.up")
+            }
+            Button {
                 TransferManager.shared.enqueueDownload(server: server, shareName: shareName, item: item)
                 flashNotice("开始下载：\(item.name)")
             } label: {
@@ -495,8 +500,7 @@ struct BrowserView: View {
             let lyrics = rawItems.filter(\.isLyrics)
             session.openAudio(server: server, shareName: shareName, track: item, playlist: playlist, lyrics: lyrics)
         default:
-            TransferManager.shared.enqueueDownload(server: server, shareName: shareName, item: item)
-            flashNotice("已开始下载「\(item.name)」（PDF / Office / 压缩包页内预览将在 Phase 4 接入）")
+            session.openDocumentOrArchive(server: server, shareName: shareName, item: item)
         }
     }
 

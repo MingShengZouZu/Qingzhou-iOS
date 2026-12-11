@@ -325,8 +325,7 @@ struct HomeView: View {
                 case .audio:
                     session.openAudio(server: server, shareName: record.shareName, track: item, playlist: [item])
                 default:
-                    let parent = SmbPathUtils.parent(of: record.path)
-                    session.openLocation(serverId: record.serverId, shareName: record.shareName, path: parent)
+                    session.openDocumentOrArchive(server: server, shareName: record.shareName, item: item)
                 }
             } else {
                 let parent = SmbPathUtils.parent(of: record.path)

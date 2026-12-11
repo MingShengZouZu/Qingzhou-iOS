@@ -90,6 +90,16 @@ public final class ServerRepository {
         DebugLogStore.shared.log(.info, tag: "ServerRepo", "删除服务器: \(id)")
     }
 
+    public func deleteAll() {
+        for srv in servers {
+            KeychainCredentialStore.deletePassword(forServerId: srv.id)
+        }
+        servers.removeAll()
+        UserDefaults.standard.removeObject(forKey: storageKey)
+        SmbClientService.shared.invalidatePool()
+        DebugLogStore.shared.log(.warn, tag: "ServerRepo", "已彻底清空全部服务器与 Keychain 凭据")
+    }
+
     public func markConnected(id: String) {
         guard let idx = servers.firstIndex(where: { $0.id == id }) else { return }
         servers[idx].lastConnectedAt = Int64(Date().timeIntervalSince1970 * 1000)

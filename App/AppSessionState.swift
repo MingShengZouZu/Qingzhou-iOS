@@ -21,6 +21,13 @@ struct GalleryViewerPayload: Identifiable {
     let initialIndex: Int
 }
 
+struct FileViewerPayload: Identifiable {
+    let id = UUID()
+    let server: SmbServer
+    let shareName: String
+    let item: SmbFileItem
+}
+
 @MainActor
 @Observable
 final class AppSessionState {
@@ -36,6 +43,12 @@ final class AppSessionState {
     var videoViewer: VideoViewerPayload?
     var galleryViewer: GalleryViewerPayload?
     var showAudioPlayerFullScreen: Bool = false
+
+    // Phase 4 document & archive viewers
+    var pdfViewer: FileViewerPayload?
+    var textViewer: FileViewerPayload?
+    var officeViewer: FileViewerPayload?
+    var zipViewer: FileViewerPayload?
 
     var isInSecondaryPage: Bool {
         selectedServer != nil || activeHomeCategory != nil
@@ -85,6 +98,19 @@ final class AppSessionState {
             lyricsInFolder: lyrics
         )
         showAudioPlayerFullScreen = true
+    }
+
+    func openDocumentOrArchive(server: SmbServer, shareName: String, item: SmbFileItem) {
+        let payload = FileViewerPayload(server: server, shareName: shareName, item: item)
+        if item.isPdf {
+            pdfViewer = payload
+        } else if item.isZip {
+            zipViewer = payload
+        } else if item.category == .code || ["txt", "md", "markdown", "log", "ini", "cfg", "conf", "toml", "env", "sql", "srt", "vtt", "ass", "ssa", "lrc"].contains(item.fileExtension) {
+            textViewer = payload
+        } else {
+            officeViewer = payload
+        }
     }
 
     func navigateBackFromBrowser() {

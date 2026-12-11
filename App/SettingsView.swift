@@ -3,6 +3,7 @@ import UIKit
 import QingzhouCore
 import QingzhouDesignSystem
 import QingzhouIndex
+import QingzhouSMB
 
 struct SettingsView: View {
     @AppStorage("qz_theme_mode") private var themeModeRaw: String = ThemeMode.system.rawValue
@@ -13,6 +14,8 @@ struct SettingsView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var showDebugConsole = false
     @State private var cacheClearedToast = false
+    @State private var showFullResetAlert = false
+    @State private var fullResetDoneToast = false
 
     private var themeModeBinding: Binding<ThemeMode> {
         Binding(
@@ -82,16 +85,27 @@ struct SettingsView: View {
                                 .foregroundStyle(palette.onBackground)
                         }
 
-                        Button(cacheClearedToast ? "缩略图缓存已清空" : "清空本地缩略图缓存") {
+                        Button(cacheClearedToast ? "索引与缩略图缓存已清空（设备已保留）" : "一键清空索引与缩略图缓存（保留设备）") {
                             Task {
+                                MediaIndexStore.shared.clearAllIndex()
                                 await ThumbnailCache.shared.clearAll()
+                                SmbClientService.shared.invalidatePool()
                                 cacheClearedToast = true
-                                try? await Task.sleep(for: .seconds(2))
+                                try? await Task.sleep(for: .seconds(2.5))
                                 cacheClearedToast = false
                             }
                         }
                         .font(.footnote.weight(.medium))
                         .foregroundStyle(palette.primary)
+
+                        Divider()
+
+                        Button(role: .destructive) {
+                            showFullResetAlert = true
+                        } label: {
+                            Text(fullResetDoneToast ? "已彻底重置全部本地数据" : "彻底重置全部本地数据（含设备与 Keychain 凭据）")
+                                .font(.footnote.weight(.medium))
+                        }
                     }
                     .padding(16)
                     .background(palette.surfaceLowest.opacity(0.86), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -137,6 +151,24 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
             .sheet(isPresented: $showDebugConsole) {
                 DebugConsoleView()
+            }
+            .alert("彻底重置全部本地数据？", isPresented: $showFullResetAlert) {
+                Button("取消", role: .cancel) {}
+                Button("确认清空", role: .destructive) {
+                    Task {
+                        MediaIndexStore.shared.clearAllIndex()
+                        await ThumbnailCache.shared.clearAll()
+                        ServerRepository.shared.deleteAll()
+                        for fav in FavoritesRepository.shared.favorites {
+                            FavoritesRepository.shared.remove(id: fav.id)
+                        }
+                        fullResetDoneToast = true
+                        try? await Task.sleep(for: .seconds(2.5))
+                        fullResetDoneToast = false
+                    }
+                }
+            } message: {
+                Text("将清空已保存的 SMB 设备、Keychain 密码、收藏目录、FTS5 索引与缩略图缓存，等效于全新干净安装。")
             }
     }
 }

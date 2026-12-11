@@ -203,7 +203,7 @@ struct MediaCategoryView: View {
                 .map(\.asFileItem)
             session.openAudio(server: server, shareName: record.shareName, track: item, playlist: sameShareTracks)
         default:
-            openFolder(for: record)
+            session.openDocumentOrArchive(server: server, shareName: record.shareName, item: item)
         }
     }
 

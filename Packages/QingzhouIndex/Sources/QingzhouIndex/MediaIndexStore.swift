@@ -93,6 +93,15 @@ public final class MediaIndexStore {
         Array(items(for: .image).prefix(12))
     }
 
+    public func clearAllIndex() {
+        prewarmTask?.cancel()
+        isPrewarming = false
+        prewarmStatus = ""
+        database.deleteAll()
+        reloadFromDisk()
+        DebugLogStore.shared.log(.info, tag: "Index", "已清空全部本地 FTS5 索引与最近访问记录")
+    }
+
     public func removeServerData(serverId: String) {
         database.deleteAllForServer(serverId: serverId)
         reloadFromDisk()

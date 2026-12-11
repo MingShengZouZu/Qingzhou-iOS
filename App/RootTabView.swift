@@ -131,6 +131,26 @@ struct RootTabView: View {
                 session.showAudioPlayerFullScreen = false
             }
         }
+        .fullScreenCover(item: $session.pdfViewer) { payload in
+            PdfViewerView(server: payload.server, shareName: payload.shareName, item: payload.item) {
+                session.pdfViewer = nil
+            }
+        }
+        .fullScreenCover(item: $session.textViewer) { payload in
+            TextViewerView(server: payload.server, shareName: payload.shareName, item: payload.item) {
+                session.textViewer = nil
+            }
+        }
+        .fullScreenCover(item: $session.officeViewer) { payload in
+            OfficeViewerView(server: payload.server, shareName: payload.shareName, item: payload.item) {
+                session.officeViewer = nil
+            }
+        }
+        .fullScreenCover(item: $session.zipViewer) { payload in
+            ZipViewerView(server: payload.server, shareName: payload.shareName, item: payload.item) {
+                session.zipViewer = nil
+            }
+        }
         .onChange(of: session.activeTab) { _, newValue in
             DebugLogStore.shared.log(.info, tag: "Nav", "切换底栏标签 -> \(newValue.rawValue)")
         }

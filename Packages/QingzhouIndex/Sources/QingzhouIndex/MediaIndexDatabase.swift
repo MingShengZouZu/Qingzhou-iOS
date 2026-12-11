@@ -216,6 +216,14 @@ public final class MediaIndexDatabase: @unchecked Sendable {
         }
     }
 
+    public func deleteAll() {
+        queue.sync {
+            exec("DELETE FROM media_index_fts;")
+            exec("DELETE FROM media_index;")
+            exec("DELETE FROM recent_files;")
+        }
+    }
+
     public func deleteAllForServer(serverId: String) {
         queue.sync {
             guard let db else { return }

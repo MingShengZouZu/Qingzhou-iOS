@@ -31,6 +31,10 @@ jobs:
         working-directory: Packages/QingzhouMedia
         run: swift test
 
+      - name: Run QingzhouArchive remote ZIP unit tests
+        working-directory: Packages/QingzhouArchive
+        run: swift test
+
       - name: Install XcodeGen
         run: brew install xcodegen
 

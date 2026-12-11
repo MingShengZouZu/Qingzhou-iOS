@@ -85,24 +85,10 @@ struct VideoPlayerView: View {
                     .gesture(
                         DragGesture(minimumDistance: 12)
                             .onChanged { value in
-                                if isTempDoubleSpeed {
-                                    // Drag downward > 45pt locks 2.0x; drag upward < -45pt cancels lock
-                                    if value.translation.height > 45 && !isSpeedLocked {
-                                        isSpeedLocked = true
-                                        playbackRate = 2.0
-                                        player.rate = 2.0
-                                        hudText = "已锁定 2.0x 倍速 · 上滑取消"
-                                    } else if value.translation.height < -45 && isSpeedLocked {
-                                        isSpeedLocked = false
-                                        playbackRate = 1.0
-                                        player.rate = isPlaying ? 1.0 : 0
-                                        hudText = "已取消 2.0x 锁定"
-                                    }
-                                    return
-                                }
+                                guard !isTempDoubleSpeed else { return }
 
-                                // If already locked at 2.0x, dragging upward on right half cancels lock cleanly
-                                if isSpeedLocked && value.startLocation.x >= geo.size.width * 0.5 && value.translation.height < -50 && abs(value.translation.height) > abs(value.translation.width) {
+                                // If locked at 2.0x, dragging upward on right half cancels lock cleanly
+                                if isSpeedLocked && value.startLocation.x >= geo.size.width * 0.5 && value.translation.height < -45 && abs(value.translation.height) > abs(value.translation.width) {
                                     isSpeedLocked = false
                                     playbackRate = 1.0
                                     player.rate = isPlaying ? 1.0 : 0
@@ -143,15 +129,7 @@ struct VideoPlayerView: View {
                                 }
                             }
                             .onEnded { value in
-                                if isTempDoubleSpeed {
-                                    isTempDoubleSpeed = false
-                                    if !isSpeedLocked {
-                                        player.rate = isPlaying ? playbackRate : 0
-                                    }
-                                    hudText = nil
-                                    gestureMode = .none
-                                    return
-                                }
+                                guard !isTempDoubleSpeed else { return }
                                 if gestureMode == .seek {
                                     let delta = Double(value.translation.width / max(geo.size.width, 1)) * 180.0
                                     let target = max(0, min(dragStartTime + delta, max(duration, 0)))
@@ -163,11 +141,44 @@ struct VideoPlayerView: View {
                     )
                     .simultaneousGesture(
                         LongPressGesture(minimumDuration: 0.35)
+                            .sequenced(before: DragGesture(minimumDistance: 0))
+                            .onChanged { value in
+                                switch value {
+                                case .first(true):
+                                    break
+                                case .second(true, nil):
+                                    guard isPlaying else { return }
+                                    isTempDoubleSpeed = true
+                                    player.rate = 2.0
+                                    hudText = isSpeedLocked ? "2.0x 已锁定 · 上滑取消" : "2.0x 倍速中 · 下滑锁定"
+                                case .second(true, let drag?):
+                                    if !isTempDoubleSpeed, isPlaying {
+                                        isTempDoubleSpeed = true
+                                        player.rate = 2.0
+                                    }
+                                    if drag.translation.height > 45 && !isSpeedLocked {
+                                        isSpeedLocked = true
+                                        playbackRate = 2.0
+                                        player.rate = 2.0
+                                        hudText = "已锁定 2.0x 倍速 · 上滑取消"
+                                    } else if drag.translation.height < -45 && isSpeedLocked {
+                                        isSpeedLocked = false
+                                        playbackRate = 1.0
+                                        player.rate = isPlaying ? 1.0 : 0
+                                        hudText = "已取消 2.0x 锁定"
+                                    }
+                                default:
+                                    break
+                                }
+                            }
                             .onEnded { _ in
-                                guard isPlaying else { return }
-                                isTempDoubleSpeed = true
-                                player.rate = 2.0
-                                hudText = isSpeedLocked ? "2.0x 已锁定 · 上滑取消" : "2.0x 倍速中 · 下滑锁定"
+                                if isTempDoubleSpeed {
+                                    isTempDoubleSpeed = false
+                                    if !isSpeedLocked {
+                                        player.rate = isPlaying ? playbackRate : 0
+                                    }
+                                    hudText = nil
+                                }
                             }
                     )
                     .onTapGesture(count: 2) {
@@ -263,18 +274,22 @@ struct VideoPlayerView: View {
                         Spacer()
 
                         if isSpeedLocked {
-                            Button("解除 2x") {
+                            Button {
                                 isSpeedLocked = false
                                 isTempDoubleSpeed = false
                                 playbackRate = 1.0
                                 player.rate = isPlaying ? 1.0 : 0
                                 hudText = nil
+                            } label: {
+                                Label("解除 2x", systemImage: "xmark.circle.fill")
+                                    .font(.subheadline.weight(.semibold))
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 10)
+                                    .background(.orange, in: Capsule())
+                                    .foregroundStyle(.white)
+                                    .contentShape(Capsule())
                             }
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(.orange, in: Capsule())
-                            .foregroundStyle(.white)
+                            .buttonStyle(.plain)
                         }
 
                         Button {
