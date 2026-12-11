@@ -14,6 +14,10 @@ struct SmbThumbnailView: View {
     @AppStorage("qz_enable_thumbnails") private var enableThumbnails: Bool = true
     @State private var image: UIImage?
 
+    private var canShowThumbnail: Bool {
+        enableThumbnails && ThumbnailCache.supportsThumbnail(for: item)
+    }
+
     var body: some View {
         let accent = QingzhouCategoryAccent.color(for: item.category)
         ZStack {
@@ -23,6 +27,16 @@ struct SmbThumbnailView: View {
                     .scaledToFill()
                     .frame(width: size, height: size)
                     .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                    .overlay(alignment: size >= 64 ? .bottomTrailing : .center) {
+                        if item.category == .video {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: max(9, size * 0.2), weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(size >= 64 ? 5 : 4)
+                                .background(.black.opacity(0.58), in: Circle())
+                                .padding(size >= 64 ? 5 : 0)
+                        }
+                    }
             } else {
                 Image(systemName: iconName)
                     .font(.system(size: size * 0.45, weight: .semibold))
@@ -33,7 +47,7 @@ struct SmbThumbnailView: View {
         }
         // Stable task ID (never cancelled by prewarm revision ticks!)
         .task(id: "\(server?.id ?? "")|\(shareName)|\(item.path)|\(enableThumbnails)") {
-            guard enableThumbnails, item.category == .image, let server else {
+            guard canShowThumbnail, let server else {
                 image = nil
                 return
             }
@@ -44,7 +58,7 @@ struct SmbThumbnailView: View {
             image = await ThumbnailCache.shared.thumbnail(for: server, shareName: shareName, item: item)
         }
         .onChange(of: ThumbnailCacheNotifier.shared.revision) { _, _ in
-            guard enableThumbnails, image == nil, item.category == .image, let server else { return }
+            guard canShowThumbnail, image == nil, let server else { return }
             Task {
                 if let cached = await ThumbnailCache.shared.cachedThumbnailOnly(for: server.id, shareName: shareName, item: item) {
                     image = cached

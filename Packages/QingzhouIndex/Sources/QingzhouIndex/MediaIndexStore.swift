@@ -108,79 +108,101 @@ public final class MediaIndexStore {
     }
 
     #if os(iOS)
-    /// Bounded background index prewarmer across all saved SMB servers (max depth 3, max 1500 files per run).
+    /// Fast parallel background index + image/video thumbnail prewarmer across ALL saved SMB servers.
+    /// Every server gets its own fair quota so no single large NAS can starve other added devices.
     public func prewarmAllServers(_ servers: [SmbServer]) {
         guard !servers.isEmpty, !isPrewarming else { return }
         prewarmTask?.cancel()
         isPrewarming = true
-        prewarmStatus = "正在预热局域网 FTS5 索引..."
-        DebugLogStore.shared.log(.info, tag: "Index", "开始后台预热索引 (\(servers.count) 台设备)")
+        prewarmStatus = "正在并行预热 \(servers.count) 台设备的索引..."
+        DebugLogStore.shared.log(.info, tag: "Index", "开始多设备并行预热索引 (\(servers.count) 台设备)")
 
         let db = database
         prewarmTask = Task { [weak self] in
+            let maxFilesPerServer = 800
+            let maxDirsPerServer = 40
             var totalIndexed = 0
-            let maxFilesTotal = 1500
+            var completedServers = 0
+            var succeededServers = 0
 
-            for server in servers {
-                if Task.isCancelled || totalIndexed >= maxFilesTotal { break }
-                await MainActor.run {
-                    self?.prewarmStatus = "正在索引 \(server.name)..."
-                }
-                do {
-                    let shares: [String]
-                    let cleanShare = server.shareName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !cleanShare.isEmpty {
-                        shares = [cleanShare]
-                    } else {
-                        let list = try await SmbClientService.shared.listShares(server: server)
-                        shares = list.map(\.name)
-                    }
+            // Phase 1: Parallel indexing across all saved servers with per-server fair quota
+            await withTaskGroup(of: (serverName: String, count: Int, ok: Bool).self) { group in
+                for server in servers {
+                    group.addTask {
+                        if Task.isCancelled { return (server.name, 0, false) }
+                        var serverIndexed = 0
+                        do {
+                            let shares: [String]
+                            let cleanShare = server.shareName.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !cleanShare.isEmpty {
+                                shares = [cleanShare]
+                            } else {
+                                let list = try await SmbClientService.shared.listShares(server: server)
+                                shares = list.map(\.name)
+                            }
 
-                    for share in shares {
-                        if Task.isCancelled || totalIndexed >= maxFilesTotal { break }
-                        var queue: [(path: String, depth: Int)] = [("", 0)]
-                        var visitedDirs = 0
+                            var visitedDirs = 0
+                            for share in shares {
+                                if Task.isCancelled || serverIndexed >= maxFilesPerServer || visitedDirs >= maxDirsPerServer { break }
+                                var queue: [(path: String, depth: Int)] = [("", 0)]
 
-                        while !queue.isEmpty && visitedDirs < 40 && totalIndexed < maxFilesTotal {
-                            if Task.isCancelled { break }
-                            let current = queue.removeFirst()
-                            visitedDirs += 1
+                                while !queue.isEmpty && visitedDirs < maxDirsPerServer && serverIndexed < maxFilesPerServer {
+                                    if Task.isCancelled { break }
+                                    let current = queue.removeFirst()
+                                    visitedDirs += 1
 
-                            guard let entries = try? await SmbClientService.shared.listDirectory(
-                                server: server,
-                                shareName: share,
-                                path: current.path
-                            ) else { continue }
+                                    guard let entries = try? await SmbClientService.shared.listDirectory(
+                                        server: server,
+                                        shareName: share,
+                                        path: current.path
+                                    ) else { continue }
 
-                            var batch: [IndexedFileRecord] = []
-                            for entry in entries where !entry.name.hasPrefix(".") {
-                                if entry.isDirectory {
-                                    if current.depth < 2 {
-                                        queue.append((entry.path, current.depth + 1))
+                                    var batch: [IndexedFileRecord] = []
+                                    for entry in entries where !entry.name.hasPrefix(".") {
+                                        if entry.isDirectory {
+                                            if current.depth < 2 {
+                                                queue.append((entry.path, current.depth + 1))
+                                            }
+                                        } else {
+                                            batch.append(
+                                                IndexedFileRecord(
+                                                    serverId: server.id,
+                                                    serverName: server.name,
+                                                    shareName: share,
+                                                    path: entry.path,
+                                                    name: entry.name,
+                                                    size: entry.size,
+                                                    lastModifiedMillis: entry.lastModifiedMillis
+                                                )
+                                            )
+                                        }
                                     }
-                                } else {
-                                    batch.append(
-                                        IndexedFileRecord(
-                                            serverId: server.id,
-                                            serverName: server.name,
-                                            shareName: share,
-                                            path: entry.path,
-                                            name: entry.name,
-                                            size: entry.size,
-                                            lastModifiedMillis: entry.lastModifiedMillis
-                                        )
-                                    )
+                                    if !batch.isEmpty {
+                                        db.upsertIndexedBatch(batch)
+                                        serverIndexed += batch.count
+                                    }
                                 }
                             }
-                            if !batch.isEmpty {
-                                db.upsertIndexedBatch(batch)
-                                totalIndexed += batch.count
+                            await MainActor.run {
+                                DebugLogStore.shared.log(.info, tag: "Index", "设备 \(server.name) 索引完成: \(serverIndexed) 项")
                             }
+                            return (server.name, serverIndexed, true)
+                        } catch {
+                            await MainActor.run {
+                                DebugLogStore.shared.log(.warn, tag: "Index", "跳过离线设备 \(server.name): \(error.localizedDescription)")
+                            }
+                            return (server.name, serverIndexed, false)
                         }
                     }
-                } catch {
+                }
+
+                for await res in group {
+                    completedServers += 1
+                    totalIndexed += res.count
+                    if res.ok { succeededServers += 1 }
                     await MainActor.run {
-                        DebugLogStore.shared.log(.warn, tag: "Index", "跳过离线设备 \(server.name): \(error.localizedDescription)")
+                        self?.reloadFromDisk()
+                        self?.prewarmStatus = "正在并行预热设备索引 (\(completedServers)/\(servers.count) 台 · 已扫 \(totalIndexed) 项)..."
                     }
                 }
             }
@@ -189,24 +211,44 @@ public final class MediaIndexStore {
                 self?.reloadFromDisk()
             }
 
-            // Phase 2 of prewarm: pre-generate disk thumbnails for up to 60 recent images
+            // Phase 2: Fair multi-device thumbnail prewarm for BOTH images and videos
             let enableThumbs = UserDefaults.standard.object(forKey: "qz_enable_thumbnails") as? Bool ?? true
             if enableThumbs && !Task.isCancelled {
-                let serverMap = Dictionary(uniqueKeysWithValues: servers.map { ($0.id, $0) })
-                let recentImages = await MainActor.run {
-                    Array((self?.items(for: .image) ?? []).prefix(60))
+                let allImages = await MainActor.run { self?.items(for: .image) ?? [] }
+                let allVideos = await MainActor.run { self?.items(for: .video) ?? [] }
+
+                // Collect per-server quotas and round-robin interleave so every device gets fast thumbnails
+                var buckets: [[(server: SmbServer, shareName: String, item: SmbFileItem)]] = []
+                for server in servers {
+                    let srvImages = allImages
+                        .filter { $0.serverId == server.id }
+                        .prefix(35)
+                        .map { (server, $0.shareName, $0.asFileItem) }
+                    let srvVideos = allVideos
+                        .filter { $0.serverId == server.id }
+                        .prefix(20)
+                        .map { (server, $0.shareName, $0.asFileItem) }
+                    let combined = Array(srvImages) + Array(srvVideos)
+                    if !combined.isEmpty {
+                        buckets.append(combined)
+                    }
                 }
-                let thumbTargets: [(server: SmbServer, shareName: String, item: SmbFileItem)] = recentImages.compactMap { rec in
-                    guard let srv = serverMap[rec.serverId] else { return nil }
-                    return (srv, rec.shareName, rec.asFileItem)
+
+                var thumbTargets: [(server: SmbServer, shareName: String, item: SmbFileItem)] = []
+                let maxBucketLen = buckets.map(\.count).max() ?? 0
+                for idx in 0..<maxBucketLen {
+                    for bucket in buckets where idx < bucket.count {
+                        thumbTargets.append(bucket[idx])
+                    }
                 }
+
                 if !thumbTargets.isEmpty {
                     await MainActor.run {
-                        self?.prewarmStatus = "正在预热图片缩略图 (0/\(thumbTargets.count))..."
+                        self?.prewarmStatus = "正在预热图片与视频缩略图 (0/\(thumbTargets.count))..."
                     }
                     await ThumbnailCache.shared.prewarmThumbnails(targets: thumbTargets) { done, total in
                         Task { @MainActor in
-                            self?.prewarmStatus = "正在预热图片缩略图 (\(done)/\(total))..."
+                            self?.prewarmStatus = "正在预热图片与视频缩略图 (\(done)/\(total))..."
                         }
                     }
                 }
@@ -214,9 +256,13 @@ public final class MediaIndexStore {
 
             await MainActor.run {
                 self?.isPrewarming = false
-                self?.prewarmStatus = totalIndexed > 0 ? "索引与缩略图预热完成（更新 \(totalIndexed) 条）" : "索引与缩略图已最新"
+                if totalIndexed > 0 {
+                    self?.prewarmStatus = "全设备预热完成（\(succeededServers)/\(servers.count) 台在线 · 更新 \(totalIndexed) 项）"
+                } else {
+                    self?.prewarmStatus = "全设备索引与缩略图已最新（\(succeededServers)/\(servers.count) 台在线）"
+                }
                 self?.reloadFromDisk()
-                DebugLogStore.shared.log(.info, tag: "Index", "后台预热完成（索引 \(totalIndexed) 条 + 缩略图预热）")
+                DebugLogStore.shared.log(.info, tag: "Index", "多设备并行预热完成: \(succeededServers)/\(servers.count) 台在线, \(totalIndexed) 项")
             }
         }
     }

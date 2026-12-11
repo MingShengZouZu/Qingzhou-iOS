@@ -245,6 +245,41 @@ public final class SmbClientService: @unchecked Sendable {
         )
     }
 
+    /// Safely overwrites an existing (or new) remote file on SMB.
+    /// AMSMB2's `uploadItem`/`write` can fail with EEXIST on existing files, so we write to a sibling
+    /// temp file and swap it into place (falling back to remove + write if dot-files/rename are restricted).
+    public func overwriteFileData(
+        server: SmbServer,
+        shareName: String,
+        remotePath: String,
+        data: Data
+    ) async throws {
+        let target = Self.toAMSMB2Path(remotePath)
+        let parent = SmbPathUtils.parent(of: remotePath)
+        let filename = SmbPathUtils.name(of: remotePath)
+        let tempName = ".qz_tmp_\(UUID().uuidString.prefix(8))_\(filename)"
+        let tempTarget = Self.toAMSMB2Path(SmbPathUtils.join(parent, tempName))
+
+        let manager = try makeManager(for: server)
+        try await manager.connectShare(name: shareName)
+
+        do {
+            try await manager.write(data: data, toPath: tempTarget, progress: nil)
+            try? await manager.removeItem(atPath: target)
+            try await manager.moveItem(atPath: tempTarget, toPath: target)
+        } catch {
+            // Clean up any leftover temp file before fallback
+            try? await manager.removeItem(atPath: tempTarget)
+            // Fallback: direct remove + write (handles shares that forbid dot-files or rename)
+            try? await manager.removeItem(atPath: target)
+            try await manager.write(data: data, toPath: target, progress: nil)
+        }
+
+        await MainActor.run {
+            DebugLogStore.shared.log(.info, tag: "SMB", "覆写保存成功: /\(shareName)/\(target) (\(data.count) B)")
+        }
+    }
+
     /// Reads an exact inclusive byte range from an SMB file without downloading the whole file.
     public func readRange(
         server: SmbServer,

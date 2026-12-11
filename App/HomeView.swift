@@ -92,12 +92,38 @@ struct HomeView: View {
                         searchResults = trimmed.isEmpty ? [] : indexStore.search(query: trimmed)
                     }
 
+                    // Live Prewarm Progress Banner (visible right below search bar)
+                    if indexStore.isPrewarming || !indexStore.prewarmStatus.isEmpty {
+                        HStack(spacing: 8) {
+                            if indexStore.isPrewarming {
+                                ProgressView()
+                                    .controlSize(.mini)
+                            } else {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(palette.tertiary)
+                                    .font(.caption)
+                            }
+                            Text(indexStore.prewarmStatus)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(palette.onSurfaceVariant)
+                                .lineLimit(1)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(palette.surfaceLowest.opacity(0.75), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+
                     // Live Search Results
                     if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("搜索结果（\(searchResults.count)）")
-                                .font(.headline)
-                                .foregroundStyle(palette.onBackground)
+                            sectionHeader(
+                                title: "搜索结果",
+                                icon: "magnifyingglass",
+                                accent: palette.primary,
+                                badge: "\(searchResults.count)",
+                                palette: palette
+                            )
 
                             if searchResults.isEmpty {
                                 Text("未找到匹配文件；若目标目录尚未访问过，可先点击右上角「预热索引」。")
@@ -146,7 +172,7 @@ struct HomeView: View {
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(16)
-                                    .background(palette.surfaceLowest.opacity(0.86), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                                    .background(palette.surfaceLowest.opacity(0.92), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 20, style: .continuous)
                                             .strokeBorder(palette.outline.opacity(0.28), lineWidth: 1)
@@ -157,12 +183,73 @@ struct HomeView: View {
                             }
                         }
 
-                        // Favorite Folders
+                        // 1. 快捷连接 (swapped above 常用目录收藏 & 影像回忆)
+                        if !savedServers.isEmpty {
+                            VStack(alignment: .leading, spacing: 12) {
+                                sectionHeader(
+                                    title: "快捷连接",
+                                    icon: "server.rack",
+                                    accent: palette.primary,
+                                    badge: "\(savedServers.count) 台设备",
+                                    palette: palette
+                                )
+
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 12) {
+                                        ForEach(savedServers) { server in
+                                            Button {
+                                                withAnimation(.easeInOut(duration: 0.22)) {
+                                                    session.openServer(server)
+                                                }
+                                            } label: {
+                                                HStack(spacing: 10) {
+                                                    Image(systemName: "server.rack")
+                                                        .font(.system(size: 16, weight: .semibold))
+                                                        .foregroundStyle(palette.primary)
+                                                        .frame(width: 34, height: 34)
+                                                        .background(palette.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                                    VStack(alignment: .leading, spacing: 2) {
+                                                        Text(server.name)
+                                                            .font(.subheadline.weight(.semibold))
+                                                            .foregroundStyle(palette.onBackground)
+                                                            .lineLimit(1)
+                                                        Text(server.hostDisplay)
+                                                            .font(.caption2)
+                                                            .foregroundStyle(palette.onSurfaceVariant)
+                                                            .lineLimit(1)
+                                                    }
+                                                }
+                                                .padding(.horizontal, 14)
+                                                .padding(.vertical, 10)
+                                                .background(palette.surfaceLowest.opacity(0.94), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                                        .strokeBorder(palette.outline.opacity(0.22), lineWidth: 1)
+                                                )
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(14)
+                            .background(palette.surfaceLow.opacity(0.9), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                    .strokeBorder(palette.outline.opacity(0.18), lineWidth: 1)
+                            )
+                        }
+
+                        // 2. 常用目录收藏 (above 影像回忆)
                         if !favStore.favorites.isEmpty {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text("常用目录收藏")
-                                    .font(.headline)
-                                    .foregroundStyle(palette.onBackground)
+                            VStack(alignment: .leading, spacing: 12) {
+                                sectionHeader(
+                                    title: "常用目录收藏",
+                                    icon: "star.fill",
+                                    accent: QingzhouCategoryAccent.folder,
+                                    badge: "\(favStore.favorites.count)",
+                                    palette: palette
+                                )
 
                                 ScrollView(.horizontal, showsIndicators: false) {
                                     HStack(spacing: 12) {
@@ -172,7 +259,10 @@ struct HomeView: View {
                                             } label: {
                                                 HStack(spacing: 10) {
                                                     Image(systemName: "star.fill")
+                                                        .font(.system(size: 15, weight: .semibold))
                                                         .foregroundStyle(QingzhouCategoryAccent.folder)
+                                                        .frame(width: 32, height: 32)
+                                                        .background(QingzhouCategoryAccent.folder.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                                     VStack(alignment: .leading, spacing: 2) {
                                                         Text(fav.label)
                                                             .font(.subheadline.weight(.semibold))
@@ -186,7 +276,11 @@ struct HomeView: View {
                                                 }
                                                 .padding(.horizontal, 14)
                                                 .padding(.vertical, 10)
-                                                .background(palette.surfaceLowest.opacity(0.86), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                                .background(palette.surfaceLowest.opacity(0.94), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                                        .strokeBorder(palette.outline.opacity(0.22), lineWidth: 1)
+                                                )
                                             }
                                             .buttonStyle(.plain)
                                             .contextMenu {
@@ -200,21 +294,64 @@ struct HomeView: View {
                                     }
                                 }
                             }
+                            .padding(14)
+                            .background(palette.surfaceLow.opacity(0.9), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                    .strokeBorder(palette.outline.opacity(0.18), lineWidth: 1)
+                            )
                         }
 
-                        // Photo Memories Strip
+                        // 3. 最近访问 (above 影像回忆)
+                        if !indexStore.recentFiles.isEmpty {
+                            VStack(alignment: .leading, spacing: 12) {
+                                sectionHeader(
+                                    title: "最近访问",
+                                    icon: "clock.arrow.circlepath",
+                                    accent: palette.tertiary,
+                                    badge: "\(min(indexStore.recentFiles.count, 8))",
+                                    palette: palette
+                                )
+
+                                VStack(spacing: 8) {
+                                    ForEach(indexStore.recentFiles.prefix(8)) { record in
+                                        recordRow(record, palette: palette)
+                                    }
+                                }
+                            }
+                            .padding(14)
+                            .background(palette.surfaceLow.opacity(0.9), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                    .strokeBorder(palette.outline.opacity(0.18), lineWidth: 1)
+                            )
+                        }
+
+                        // 4. 影像回忆 (below 快捷连接 / 常用目录收藏 / 最近访问)
                         let memories = indexStore.photoMemories
                         if !memories.isEmpty {
-                            VStack(alignment: .leading, spacing: 10) {
-                                HStack {
-                                    Text("影像回忆")
-                                        .font(.headline)
-                                        .foregroundStyle(palette.onBackground)
+                            VStack(alignment: .leading, spacing: 12) {
+                                HStack(spacing: 8) {
+                                    sectionHeader(
+                                        title: "影像回忆",
+                                        icon: "photo.on.rectangle.angled",
+                                        accent: QingzhouCategoryAccent.image,
+                                        badge: nil,
+                                        palette: palette
+                                    )
                                     Spacer()
-                                    Button("全部图片") {
+                                    Button {
                                         session.activeHomeCategory = .image
+                                    } label: {
+                                        HStack(spacing: 3) {
+                                            Text("全部图片")
+                                            Image(systemName: "chevron.right")
+                                                .font(.caption2.weight(.semibold))
+                                        }
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(palette.primary)
                                     }
-                                    .font(.caption.weight(.medium))
+                                    .buttonStyle(.plain)
                                 }
 
                                 ScrollView(.horizontal, showsIndicators: false) {
@@ -235,7 +372,7 @@ struct HomeView: View {
                                                     server: server,
                                                     shareName: record.shareName,
                                                     item: record.asFileItem,
-                                                    size: 92,
+                                                    size: 96,
                                                     cornerRadius: 16
                                                 )
                                             }
@@ -244,62 +381,12 @@ struct HomeView: View {
                                     }
                                 }
                             }
-                        }
-
-                        // Quick access to saved SMB devices
-                        if !savedServers.isEmpty {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text("快捷连接")
-                                    .font(.headline)
-                                    .foregroundStyle(palette.onBackground)
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(spacing: 12) {
-                                        ForEach(savedServers) { server in
-                                            Button {
-                                                withAnimation(.easeInOut(duration: 0.22)) {
-                                                    session.openServer(server)
-                                                }
-                                            } label: {
-                                                HStack(spacing: 10) {
-                                                    Image(systemName: "server.rack")
-                                                        .foregroundStyle(palette.primary)
-                                                    VStack(alignment: .leading, spacing: 2) {
-                                                        Text(server.name)
-                                                            .font(.subheadline.weight(.semibold))
-                                                            .foregroundStyle(palette.onBackground)
-                                                        Text(server.hostDisplay)
-                                                            .font(.caption2)
-                                                            .foregroundStyle(palette.onSurfaceVariant)
-                                                    }
-                                                }
-                                                .padding(.horizontal, 14)
-                                                .padding(.vertical, 10)
-                                                .background(palette.surfaceLowest.opacity(0.86), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                            }
-                                            .buttonStyle(.plain)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Recent Files
-                        if !indexStore.recentFiles.isEmpty {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text("最近访问")
-                                    .font(.headline)
-                                    .foregroundStyle(palette.onBackground)
-
-                                ForEach(indexStore.recentFiles.prefix(8)) { record in
-                                    recordRow(record, palette: palette)
-                                }
-                            }
-                        }
-
-                        if !indexStore.prewarmStatus.isEmpty {
-                            Text(indexStore.prewarmStatus)
-                                .font(.caption)
-                                .foregroundStyle(palette.tertiary)
+                            .padding(14)
+                            .background(palette.surfaceLow.opacity(0.9), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                    .strokeBorder(palette.outline.opacity(0.18), lineWidth: 1)
+                            )
                         }
                     }
                 }
@@ -308,6 +395,36 @@ struct HomeView: View {
             .padding(.bottom, 110)
         }
         .scrollContentBackground(.hidden)
+    }
+
+    @ViewBuilder
+    private func sectionHeader(
+        title: String,
+        icon: String,
+        accent: Color,
+        badge: String?,
+        palette: QingzhouPalette
+    ) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(accent)
+                .frame(width: 24, height: 24)
+                .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+            Text(title)
+                .font(.headline.weight(.bold))
+                .foregroundStyle(palette.onBackground)
+
+            if let badge {
+                Text(badge)
+                    .font(.caption2.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(palette.onSurfaceVariant)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(palette.surface.opacity(0.9), in: Capsule())
+            }
+        }
     }
 
     @ViewBuilder
