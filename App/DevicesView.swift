@@ -46,8 +46,7 @@ struct DevicesView: View {
         let repo = ServerRepository.shared
         let palette = QingzhouPalette.current(for: colorScheme)
 
-        NavigationStack {
-            ScrollView {
+        ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 4) {
@@ -142,7 +141,6 @@ struct DevicesView: View {
                     Task { await refreshOnlineStates() }
                 }
             }
-        }
     }
 
     @ViewBuilder

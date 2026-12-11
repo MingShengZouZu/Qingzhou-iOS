@@ -22,8 +22,7 @@ struct HomeView: View {
             count: sizeClass == .regular ? 4 : 2
         )
 
-        NavigationStack {
-            ScrollView {
+        ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     // Header
                     HStack(alignment: .center, spacing: 10) {
@@ -306,10 +305,9 @@ struct HomeView: View {
                 }
                 .padding(.horizontal, sizeClass == .regular ? 32 : 18)
                 .padding(.top, 16)
-                .padding(.bottom, 110)
-            }
-            .scrollContentBackground(.hidden)
+            .padding(.bottom, 110)
         }
+        .scrollContentBackground(.hidden)
     }
 
     @ViewBuilder

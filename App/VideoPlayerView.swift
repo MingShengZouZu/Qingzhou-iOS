@@ -36,6 +36,7 @@ struct VideoPlayerView: View {
     let onClose: () -> Void
 
     @State private var player = AVPlayer()
+    @State private var resourceLoader: SmbAssetResourceLoader?
     @State private var isPlaying = false
     @State private var isLoading = true
     @State private var errorMessage: String?
@@ -85,13 +86,27 @@ struct VideoPlayerView: View {
                         DragGesture(minimumDistance: 12)
                             .onChanged { value in
                                 if isTempDoubleSpeed {
-                                    // Drag downward > 50pt during right-side 2x press locks 2.0x speed
-                                    if value.translation.height > 55 && !isSpeedLocked {
+                                    // Drag downward > 45pt locks 2.0x; drag upward < -45pt cancels lock
+                                    if value.translation.height > 45 && !isSpeedLocked {
                                         isSpeedLocked = true
                                         playbackRate = 2.0
                                         player.rate = 2.0
-                                        hudText = "已锁定 2.0x 倍速"
+                                        hudText = "已锁定 2.0x 倍速 · 上滑取消"
+                                    } else if value.translation.height < -45 && isSpeedLocked {
+                                        isSpeedLocked = false
+                                        playbackRate = 1.0
+                                        player.rate = isPlaying ? 1.0 : 0
+                                        hudText = "已取消 2.0x 锁定"
                                     }
+                                    return
+                                }
+
+                                // If already locked at 2.0x, dragging upward on right half cancels lock cleanly
+                                if isSpeedLocked && value.startLocation.x >= geo.size.width * 0.5 && value.translation.height < -50 && abs(value.translation.height) > abs(value.translation.width) {
+                                    isSpeedLocked = false
+                                    playbackRate = 1.0
+                                    player.rate = isPlaying ? 1.0 : 0
+                                    hudText = "已取消 2.0x 锁定"
                                     return
                                 }
 
@@ -128,15 +143,22 @@ struct VideoPlayerView: View {
                                 }
                             }
                             .onEnded { value in
+                                if isTempDoubleSpeed {
+                                    isTempDoubleSpeed = false
+                                    if !isSpeedLocked {
+                                        player.rate = isPlaying ? playbackRate : 0
+                                    }
+                                    hudText = nil
+                                    gestureMode = .none
+                                    return
+                                }
                                 if gestureMode == .seek {
                                     let delta = Double(value.translation.width / max(geo.size.width, 1)) * 180.0
                                     let target = max(0, min(dragStartTime + delta, max(duration, 0)))
                                     seek(to: target)
                                 }
                                 gestureMode = .none
-                                if !isTempDoubleSpeed {
-                                    hudText = nil
-                                }
+                                hudText = nil
                             }
                     )
                     .simultaneousGesture(
@@ -145,7 +167,7 @@ struct VideoPlayerView: View {
                                 guard isPlaying else { return }
                                 isTempDoubleSpeed = true
                                 player.rate = 2.0
-                                hudText = "2.0x 倍速中（下滑可锁定）"
+                                hudText = isSpeedLocked ? "2.0x 已锁定 · 上滑取消" : "2.0x 倍速中 · 下滑锁定"
                             }
                     )
                     .onTapGesture(count: 2) {
@@ -411,57 +433,52 @@ struct VideoPlayerView: View {
         isLoading = true
         errorMessage = nil
 
-        do {
-            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-            try? AVAudioSession.sharedInstance().setActive(true)
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        try? AVAudioSession.sharedInstance().setActive(true)
 
-            let target = StreamTarget(server: server, shareName: shareName, item: item)
-            let url = try await LocalSmbHttpServer.shared.streamURL(for: target)
-            let asset = AVURLAsset(url: url)
-            let playerItem = AVPlayerItem(asset: asset)
-            player.replaceCurrentItem(with: playerItem)
+        let target = StreamTarget(server: server, shareName: shareName, item: item)
+        let loader = SmbAssetResourceLoader(target: target)
+        resourceLoader = loader
+        let asset = loader.makeAsset()
+        let playerItem = AVPlayerItem(asset: asset)
+        player.replaceCurrentItem(with: playerItem)
 
-            timeObserver = player.addPeriodicTimeObserver(
-                forInterval: CMTime(seconds: 0.25, preferredTimescale: 600),
-                queue: .main
-            ) { time in
-                let secs = time.seconds
-                if secs.isFinite { currentTime = secs }
-                if let d = player.currentItem?.duration.seconds, d.isFinite, d > 0 {
-                    duration = d
-                    if isLoading { isLoading = false }
-                }
-                if player.currentItem?.status == .failed {
-                    isLoading = false
-                    let ext = item.fileExtension.uppercased()
-                    errorMessage = player.currentItem?.error?.localizedDescription ?? "iOS 原生解码器暂不支持 .\(ext) 容器，请点击下方下载或用外部播放器打开。"
-                }
+        timeObserver = player.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.25, preferredTimescale: 600),
+            queue: .main
+        ) { time in
+            let secs = time.seconds
+            if secs.isFinite { currentTime = secs }
+            if let d = player.currentItem?.duration.seconds, d.isFinite, d > 0 {
+                duration = d
+                if isLoading { isLoading = false }
             }
-
-            player.play()
-            player.rate = playbackRate
-            isPlaying = true
-            DebugLogStore.shared.log(.info, tag: "Video", "开始流式播放: \(item.name)")
-
-            // Auto-load matching subtitle if present in folder
-            let videoBase = (item.name as NSString).deletingPathExtension.lowercased()
-            if let autoSub = subtitlesInFolder.first(where: {
-                ($0.name as NSString).deletingPathExtension.lowercased().hasPrefix(videoBase)
-            }) {
-                await loadSubtitle(autoSub)
+            if player.currentItem?.status == .failed {
+                isLoading = false
+                let ext = item.fileExtension.uppercased()
+                errorMessage = player.currentItem?.error?.localizedDescription ?? "iOS 原生解码器暂不支持 .\(ext) 容器，请点击下方下载或用外部播放器打开。"
             }
-
-            // Read video natural size
-            if let tracks = try? await asset.loadTracks(withMediaType: .video), let first = tracks.first,
-               let size = try? await first.load(.naturalSize) {
-                videoResolution = "\(Int(abs(size.width))) × \(Int(abs(size.height)))"
-            }
-            isLoading = false
-        } catch {
-            isLoading = false
-            errorMessage = error.localizedDescription
-            DebugLogStore.shared.log(.error, tag: "Video", "流式播放初始化失败: \(error.localizedDescription)")
         }
+
+        player.play()
+        player.rate = playbackRate
+        isPlaying = true
+        DebugLogStore.shared.log(.info, tag: "Video", "开始原生流式播放: \(item.name)")
+
+        // Auto-load matching subtitle if present in folder
+        let videoBase = (item.name as NSString).deletingPathExtension.lowercased()
+        if let autoSub = subtitlesInFolder.first(where: {
+            ($0.name as NSString).deletingPathExtension.lowercased().hasPrefix(videoBase)
+        }) {
+            await loadSubtitle(autoSub)
+        }
+
+        // Read video natural size
+        if let tracks = try? await asset.loadTracks(withMediaType: .video), let first = tracks.first,
+           let size = try? await first.load(.naturalSize) {
+            videoResolution = "\(Int(abs(size.width))) × \(Int(abs(size.height)))"
+        }
+        isLoading = false
     }
 
     private func loadSubtitle(_ sub: SmbFileItem) async {
@@ -503,6 +520,8 @@ struct VideoPlayerView: View {
         timeObserver = nil
         player.pause()
         player.replaceCurrentItem(with: nil)
+        resourceLoader?.cancelAll()
+        resourceLoader = nil
     }
 
     private func formatTime(_ seconds: TimeInterval) -> String {

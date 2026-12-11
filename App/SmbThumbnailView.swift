@@ -16,7 +16,6 @@ struct SmbThumbnailView: View {
 
     var body: some View {
         let accent = QingzhouCategoryAccent.color(for: item.category)
-        let cacheRev = ThumbnailCacheNotifier.shared.revision
         ZStack {
             if let image {
                 Image(uiImage: image)
@@ -32,13 +31,25 @@ struct SmbThumbnailView: View {
                     .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             }
         }
-        .task(id: "\(server?.id ?? "")|\(shareName)|\(item.path)|\(enableThumbnails)|\(cacheRev)") {
+        // Stable task ID (never cancelled by prewarm revision ticks!)
+        .task(id: "\(server?.id ?? "")|\(shareName)|\(item.path)|\(enableThumbnails)") {
             guard enableThumbnails, item.category == .image, let server else {
-                if !enableThumbnails { image = nil }
+                image = nil
                 return
             }
-            if image != nil { return }
+            if let cached = await ThumbnailCache.shared.cachedThumbnailOnly(for: server.id, shareName: shareName, item: item) {
+                image = cached
+                return
+            }
             image = await ThumbnailCache.shared.thumbnail(for: server, shareName: shareName, item: item)
+        }
+        .onChange(of: ThumbnailCacheNotifier.shared.revision) { _, _ in
+            guard enableThumbnails, image == nil, item.category == .image, let server else { return }
+            Task {
+                if let cached = await ThumbnailCache.shared.cachedThumbnailOnly(for: server.id, shareName: shareName, item: item) {
+                    image = cached
+                }
+            }
         }
     }
 

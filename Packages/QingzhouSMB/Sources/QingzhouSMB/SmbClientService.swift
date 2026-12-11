@@ -264,9 +264,12 @@ public final class SmbClientService: @unchecked Sendable {
         remotePath: String,
         maxBytes: UInt64 = 25 * 1024 * 1024
     ) async throws -> Data {
-        let end = maxBytes > 0 ? maxBytes - 1 : 0
         return try await withPooledManager(server: server, shareName: shareName) { manager in
-            try await manager.contents(atPath: Self.toAMSMB2Path(remotePath), range: UInt64(0)...end)
+            let data = try await manager.contents(atPath: Self.toAMSMB2Path(remotePath))
+            if data.count > Int(maxBytes) {
+                return data.prefix(Int(maxBytes))
+            }
+            return data
         }
     }
 }

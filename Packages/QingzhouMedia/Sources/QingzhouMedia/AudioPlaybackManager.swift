@@ -59,6 +59,7 @@ public final class AudioPlaybackManager {
     }
 
     private var player: AVPlayer?
+    private var resourceLoader: SmbAssetResourceLoader?
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var availableLrcItems: [SmbFileItem] = []
@@ -172,53 +173,53 @@ public final class AudioPlaybackManager {
 
         Task { [weak self] in
             guard let self else { return }
-            do {
-                let target = StreamTarget(server: server, shareName: shareName, item: track)
-                let url = try await LocalSmbHttpServer.shared.streamURL(for: target)
-                let asset = AVURLAsset(url: url)
-                let playerItem = AVPlayerItem(asset: asset)
-                let newPlayer = AVPlayer(playerItem: playerItem)
-                self.player = newPlayer
+            let target = StreamTarget(server: server, shareName: shareName, item: track)
+            let loader = SmbAssetResourceLoader(target: target)
+            self.resourceLoader = loader
+            let asset = loader.makeAsset()
+            let playerItem = AVPlayerItem(asset: asset)
+            let newPlayer = AVPlayer(playerItem: playerItem)
+            self.player = newPlayer
 
-                self.timeObserver = newPlayer.addPeriodicTimeObserver(
-                    forInterval: CMTime(seconds: 0.25, preferredTimescale: 600),
-                    queue: .main
-                ) { [weak self] time in
-                    Task { @MainActor in
-                        guard let self else { return }
-                        let secs = time.seconds
-                        if secs.isFinite { self.currentTime = secs }
-                        if let d = newPlayer.currentItem?.duration.seconds, d.isFinite, d > 0 {
-                            self.duration = d
-                        }
+            self.timeObserver = newPlayer.addPeriodicTimeObserver(
+                forInterval: CMTime(seconds: 0.25, preferredTimescale: 600),
+                queue: .main
+            ) { [weak self] time in
+                Task { @MainActor in
+                    guard let self else { return }
+                    let secs = time.seconds
+                    if secs.isFinite { self.currentTime = secs }
+                    if let d = newPlayer.currentItem?.duration.seconds, d.isFinite, d > 0 {
+                        self.duration = d
+                    }
+                    if newPlayer.currentItem?.status == .failed {
+                        self.isLoading = false
+                        self.errorMessage = newPlayer.currentItem?.error?.localizedDescription ?? "音频解码失败"
+                        DebugLogStore.shared.log(.error, tag: "Audio", "音频播放失败: \(self.errorMessage ?? "")")
                     }
                 }
+            }
 
-                self.endObserver = NotificationCenter.default.addObserver(
-                    forName: .AVPlayerItemDidPlayToEndTime,
-                    object: playerItem,
-                    queue: .main
-                ) { [weak self] _ in
-                    Task { @MainActor in
-                        self?.nextTrack()
-                    }
+            self.endObserver = NotificationCenter.default.addObserver(
+                forName: .AVPlayerItemDidPlayToEndTime,
+                object: playerItem,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    self?.nextTrack()
                 }
+            }
 
-                newPlayer.play()
-                self.isPlaying = true
-                self.isLoading = false
-                self.updateNowPlayingInfo()
-                DebugLogStore.shared.log(.info, tag: "Audio", "开始流式播放: \(track.name)")
+            newPlayer.play()
+            self.isPlaying = true
+            self.isLoading = false
+            self.updateNowPlayingInfo()
+            DebugLogStore.shared.log(.info, tag: "Audio", "开始原生流式播放: \(track.name)")
 
-                // Load embedded artwork & matching LRC asynchronously
-                Task { [weak self] in
-                    await self?.extractArtwork(from: asset)
-                    await self?.loadMatchingLyrics(for: track, server: server, shareName: self?.shareName ?? "")
-                }
-            } catch {
-                self.isLoading = false
-                self.errorMessage = error.localizedDescription
-                DebugLogStore.shared.log(.error, tag: "Audio", "音频播放失败: \(error.localizedDescription)")
+            // Load embedded artwork & matching LRC asynchronously
+            Task { [weak self] in
+                await self?.extractArtwork(from: asset)
+                await self?.loadMatchingLyrics(for: track, server: server, shareName: self?.shareName ?? "")
             }
         }
     }
@@ -314,6 +315,8 @@ public final class AudioPlaybackManager {
         endObserver = nil
         player?.pause()
         player = nil
+        resourceLoader?.cancelAll()
+        resourceLoader = nil
     }
 }
 #endif

@@ -6,6 +6,7 @@ import QingzhouMedia
 struct RootTabView: View {
     let reduceMotion: Bool
     @State private var session = AppSessionState()
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
     private var effectiveReduceMotion: Bool {
@@ -13,60 +14,77 @@ struct RootTabView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            AuroraBackdrop(reduceMotion: effectiveReduceMotion)
+        let palette = QingzhouPalette.current(for: colorScheme)
 
-            Group {
-                if let server = session.selectedServer, let share = session.activeShareName {
-                    BrowserView(
-                        server: server,
-                        shareName: share,
-                        initialPath: session.activeInitialPath,
-                        session: session
-                    )
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
-                } else if let server = session.selectedServer {
-                    SharesView(
-                        server: server,
-                        onSelectShare: { share in
-                            withAnimation(effectiveReduceMotion ? nil : .easeInOut(duration: 0.22)) {
-                                session.openShare(share)
-                            }
-                        },
-                        onBack: {
-                            withAnimation(effectiveReduceMotion ? nil : .easeInOut(duration: 0.22)) {
-                                session.closeServer()
-                            }
-                        },
-                        onOpenTransfers: {
-                            session.showTransfersSheet = true
+        ZStack(alignment: .bottom) {
+            palette.background.ignoresSafeArea()
+
+            // Keep all 3 root tabs mounted so tab switching is instantaneous with zero flicker
+            ZStack {
+                HomeView(session: session)
+                    .opacity(session.activeTab == .home ? 1 : 0)
+                    .allowsHitTesting(session.activeTab == .home && !session.isInSecondaryPage)
+
+                DevicesView(
+                    onOpenServer: { srv in
+                        withAnimation(effectiveReduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                            session.openServer(srv)
                         }
-                    )
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
-                } else if let category = session.activeHomeCategory {
-                    MediaCategoryView(type: category, session: session)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
-                } else {
-                    switch session.activeTab {
-                    case .home:
-                        HomeView(session: session)
-                    case .devices:
-                        DevicesView(
-                            onOpenServer: { srv in
-                                withAnimation(effectiveReduceMotion ? nil : .easeInOut(duration: 0.22)) {
-                                    session.openServer(srv)
-                                }
-                            },
-                            onOpenTransfers: {
-                                session.showTransfersSheet = true
-                            }
-                        )
-                    case .settings:
-                        SettingsView()
+                    },
+                    onOpenTransfers: {
+                        session.showTransfersSheet = true
                     }
-                }
+                )
+                .opacity(session.activeTab == .devices ? 1 : 0)
+                .allowsHitTesting(session.activeTab == .devices && !session.isInSecondaryPage)
+
+                SettingsView()
+                    .opacity(session.activeTab == .settings ? 1 : 0)
+                    .allowsHitTesting(session.activeTab == .settings && !session.isInSecondaryPage)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            // Secondary pages sit cleanly on top with an opaque background (zero transition flicker)
+            if let category = session.activeHomeCategory {
+                MediaCategoryView(type: category, session: session)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(palette.background.ignoresSafeArea())
+                    .transition(.move(edge: .trailing))
+            }
+
+            if let server = session.selectedServer, session.activeShareName == nil {
+                SharesView(
+                    server: server,
+                    onSelectShare: { share in
+                        withAnimation(effectiveReduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                            session.openShare(share)
+                        }
+                    },
+                    onBack: {
+                        withAnimation(effectiveReduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                            session.closeServer()
+                        }
+                    },
+                    onOpenTransfers: {
+                        session.showTransfersSheet = true
+                    }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(palette.background.ignoresSafeArea())
+                .transition(.move(edge: .trailing))
+            }
+
+            if let server = session.selectedServer, let share = session.activeShareName {
+                BrowserView(
+                    server: server,
+                    shareName: share,
+                    initialPath: session.activeInitialPath,
+                    session: session
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(palette.background.ignoresSafeArea())
+                .transition(.move(edge: .trailing))
+            }
 
             // Edge-docking floating audio capsule when music is active and minimized
             if AudioPlaybackManager.shared.hasActiveTrack && !session.showAudioPlayerFullScreen {

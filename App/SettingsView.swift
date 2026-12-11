@@ -27,8 +27,7 @@ struct SettingsView: View {
     var body: some View {
         let palette = QingzhouPalette.current(for: colorScheme)
 
-        NavigationStack {
-            ScrollView {
+        ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     Text("设置")
                         .font(.system(size: 32, weight: .bold, design: .rounded))
@@ -139,6 +138,5 @@ struct SettingsView: View {
             .sheet(isPresented: $showDebugConsole) {
                 DebugConsoleView()
             }
-        }
     }
 }
