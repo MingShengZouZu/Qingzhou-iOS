@@ -1,6 +1,7 @@
 import SwiftUI
 import QingzhouCore
 import QingzhouDesignSystem
+import QingzhouMedia
 
 struct RootTabView: View {
     let reduceMotion: Bool
@@ -67,6 +68,13 @@ struct RootTabView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
+            // Edge-docking floating audio capsule when music is active and minimized
+            if AudioPlaybackManager.shared.hasActiveTrack && !session.showAudioPlayerFullScreen {
+                FloatingAudioCapsule {
+                    session.showAudioPlayerFullScreen = true
+                }
+            }
+
             // Floating Glass Dock (auto-hides on secondary pages)
             if !session.isInSecondaryPage {
                 QingzhouFloatingDock(
@@ -79,6 +87,31 @@ struct RootTabView: View {
         }
         .sheet(isPresented: $session.showTransfersSheet) {
             TransfersSheetView()
+        }
+        .fullScreenCover(item: $session.videoViewer) { payload in
+            VideoPlayerView(
+                server: payload.server,
+                shareName: payload.shareName,
+                item: payload.item,
+                subtitlesInFolder: payload.subtitles
+            ) {
+                session.videoViewer = nil
+            }
+        }
+        .fullScreenCover(item: $session.galleryViewer) { payload in
+            ImageGalleryView(
+                server: payload.server,
+                shareName: payload.shareName,
+                images: payload.images,
+                initialIndex: payload.initialIndex
+            ) {
+                session.galleryViewer = nil
+            }
+        }
+        .fullScreenCover(isPresented: $session.showAudioPlayerFullScreen) {
+            AudioPlayerView {
+                session.showAudioPlayerFullScreen = false
+            }
         }
         .onChange(of: session.activeTab) { _, newValue in
             DebugLogStore.shared.log(.info, tag: "Nav", "切换底栏标签 -> \(newValue.rawValue)")

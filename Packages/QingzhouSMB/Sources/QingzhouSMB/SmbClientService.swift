@@ -192,4 +192,29 @@ public final class SmbClientService: Sendable {
             progress: onProgress
         )
     }
+
+    /// Reads an exact inclusive byte range from an SMB file without downloading the whole file.
+    public func readRange(
+        server: SmbServer,
+        shareName: String,
+        remotePath: String,
+        range: ClosedRange<UInt64>
+    ) async throws -> Data {
+        let manager = try makeManager(for: server)
+        try await manager.connectShare(name: shareName)
+        return try await manager.contents(atPath: Self.toAMSMB2Path(remotePath), range: range)
+    }
+
+    /// Reads a complete small file (e.g., subtitle, LRC lyrics, or image) up to `maxBytes`.
+    public func readFileData(
+        server: SmbServer,
+        shareName: String,
+        remotePath: String,
+        maxBytes: UInt64 = 25 * 1024 * 1024
+    ) async throws -> Data {
+        let manager = try makeManager(for: server)
+        try await manager.connectShare(name: shareName)
+        let end = maxBytes > 0 ? maxBytes - 1 : 0
+        return try await manager.contents(atPath: Self.toAMSMB2Path(remotePath), range: UInt64(0)...end)
+    }
 }

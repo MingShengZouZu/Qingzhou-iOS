@@ -92,7 +92,7 @@ struct MediaCategoryView: View {
                         ForEach(items) { record in
                             let server = ServerRepository.shared.servers.first { $0.id == record.serverId }
                             Button {
-                                openFolder(for: record)
+                                openMediaOrFolder(for: record)
                             } label: {
                                 VStack(spacing: 6) {
                                     SmbThumbnailView(
@@ -123,7 +123,7 @@ struct MediaCategoryView: View {
                         ForEach(items) { record in
                             let server = ServerRepository.shared.servers.first { $0.id == record.serverId }
                             Button {
-                                openFolder(for: record)
+                                openMediaOrFolder(for: record)
                             } label: {
                                 HStack(spacing: 12) {
                                     SmbThumbnailView(
@@ -177,6 +177,32 @@ struct MediaCategoryView: View {
             } label: {
                 Label("下载到我的 iPad", systemImage: "arrow.down.circle")
             }
+        }
+    }
+
+    private func openMediaOrFolder(for record: IndexedFileRecord) {
+        guard let server = ServerRepository.shared.servers.first(where: { $0.id == record.serverId }) else {
+            openFolder(for: record)
+            return
+        }
+        let item = record.asFileItem
+        MediaIndexStore.shared.recordRecent(server: server, shareName: record.shareName, item: item)
+        switch item.category {
+        case .image:
+            let sameShareImages = filteredItems
+                .filter { $0.serverId == record.serverId && $0.shareName == record.shareName }
+                .map(\.asFileItem)
+            let idx = sameShareImages.firstIndex(where: { $0.path == item.path }) ?? 0
+            session.openGallery(server: server, shareName: record.shareName, images: sameShareImages, initialIndex: idx)
+        case .video:
+            session.openVideo(server: server, shareName: record.shareName, item: item)
+        case .audio:
+            let sameShareTracks = filteredItems
+                .filter { $0.serverId == record.serverId && $0.shareName == record.shareName }
+                .map(\.asFileItem)
+            session.openAudio(server: server, shareName: record.shareName, track: item, playlist: sameShareTracks)
+        default:
+            openFolder(for: record)
         }
     }
 

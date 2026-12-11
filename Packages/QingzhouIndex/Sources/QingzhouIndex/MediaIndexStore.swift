@@ -177,10 +177,37 @@ public final class MediaIndexStore {
             }
 
             await MainActor.run {
-                self?.isPrewarming = false
-                self?.prewarmStatus = totalIndexed > 0 ? "已更新 \(totalIndexed) 条索引" : "索引已最新"
                 self?.reloadFromDisk()
-                DebugLogStore.shared.log(.info, tag: "Index", "后台预热完成，本次更新 \(totalIndexed) 条")
+            }
+
+            // Phase 2 of prewarm: pre-generate disk thumbnails for up to 60 recent images
+            let enableThumbs = UserDefaults.standard.object(forKey: "qz_enable_thumbnails") as? Bool ?? true
+            if enableThumbs && !Task.isCancelled {
+                let serverMap = Dictionary(uniqueKeysWithValues: servers.map { ($0.id, $0) })
+                let recentImages = await MainActor.run {
+                    Array((self?.items(for: .image) ?? []).prefix(60))
+                }
+                let thumbTargets: [(server: SmbServer, shareName: String, item: SmbFileItem)] = recentImages.compactMap { rec in
+                    guard let srv = serverMap[rec.serverId] else { return nil }
+                    return (srv, rec.shareName, rec.asFileItem)
+                }
+                if !thumbTargets.isEmpty {
+                    await MainActor.run {
+                        self?.prewarmStatus = "正在预热图片缩略图 (0/\(thumbTargets.count))..."
+                    }
+                    await ThumbnailCache.shared.prewarmThumbnails(targets: thumbTargets) { done, total in
+                        Task { @MainActor in
+                            self?.prewarmStatus = "正在预热图片缩略图 (\(done)/\(total))..."
+                        }
+                    }
+                }
+            }
+
+            await MainActor.run {
+                self?.isPrewarming = false
+                self?.prewarmStatus = totalIndexed > 0 ? "索引与缩略图预热完成（更新 \(totalIndexed) 条）" : "索引与缩略图已最新"
+                self?.reloadFromDisk()
+                DebugLogStore.shared.log(.info, tag: "Index", "后台预热完成（索引 \(totalIndexed) 条 + 缩略图预热）")
             }
         }
     }

@@ -222,8 +222,14 @@ struct HomeView: View {
                                         ForEach(memories) { record in
                                             let server = savedServers.first { $0.id == record.serverId }
                                             Button {
-                                                let parent = SmbPathUtils.parent(of: record.path)
-                                                session.openLocation(serverId: record.serverId, shareName: record.shareName, path: parent)
+                                                if let server {
+                                                    let imgs = memories.filter { $0.serverId == record.serverId && $0.shareName == record.shareName }.map(\.asFileItem)
+                                                    let idx = imgs.firstIndex(where: { $0.path == record.path }) ?? 0
+                                                    session.openGallery(server: server, shareName: record.shareName, images: imgs, initialIndex: idx)
+                                                } else {
+                                                    let parent = SmbPathUtils.parent(of: record.path)
+                                                    session.openLocation(serverId: record.serverId, shareName: record.shareName, path: parent)
+                                                }
                                             } label: {
                                                 SmbThumbnailView(
                                                     server: server,
@@ -309,8 +315,24 @@ struct HomeView: View {
     private func recordRow(_ record: IndexedFileRecord, palette: QingzhouPalette) -> some View {
         let server = ServerRepository.shared.servers.first { $0.id == record.serverId }
         Button {
-            let parent = SmbPathUtils.parent(of: record.path)
-            session.openLocation(serverId: record.serverId, shareName: record.shareName, path: parent)
+            if let server {
+                let item = record.asFileItem
+                MediaIndexStore.shared.recordRecent(server: server, shareName: record.shareName, item: item)
+                switch item.category {
+                case .image:
+                    session.openGallery(server: server, shareName: record.shareName, images: [item], initialIndex: 0)
+                case .video:
+                    session.openVideo(server: server, shareName: record.shareName, item: item)
+                case .audio:
+                    session.openAudio(server: server, shareName: record.shareName, track: item, playlist: [item])
+                default:
+                    let parent = SmbPathUtils.parent(of: record.path)
+                    session.openLocation(serverId: record.serverId, shareName: record.shareName, path: parent)
+                }
+            } else {
+                let parent = SmbPathUtils.parent(of: record.path)
+                session.openLocation(serverId: record.serverId, shareName: record.shareName, path: parent)
+            }
         } label: {
             HStack(spacing: 12) {
                 SmbThumbnailView(

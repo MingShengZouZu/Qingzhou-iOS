@@ -478,10 +478,25 @@ struct BrowserView: View {
         if item.isDirectory {
             currentPath = item.path
             searchQuery = ""
-        } else {
-            MediaIndexStore.shared.recordRecent(server: server, shareName: shareName, item: item)
+            return
+        }
+        MediaIndexStore.shared.recordRecent(server: server, shareName: shareName, item: item)
+
+        switch item.category {
+        case .image:
+            let images = displayedItems.filter { $0.category == .image }
+            let idx = images.firstIndex(where: { $0.path == item.path }) ?? 0
+            session.openGallery(server: server, shareName: shareName, images: images, initialIndex: idx)
+        case .video:
+            let subtitles = rawItems.filter(\.isSubtitle)
+            session.openVideo(server: server, shareName: shareName, item: item, subtitles: subtitles)
+        case .audio:
+            let playlist = displayedItems.filter { $0.category == .audio }
+            let lyrics = rawItems.filter(\.isLyrics)
+            session.openAudio(server: server, shareName: shareName, track: item, playlist: playlist, lyrics: lyrics)
+        default:
             TransferManager.shared.enqueueDownload(server: server, shareName: shareName, item: item)
-            flashNotice("已开始下载「\(item.name)」（影音/文档页内预览将在 Phase 3~4 接入）")
+            flashNotice("已开始下载「\(item.name)」（PDF / Office / 压缩包页内预览将在 Phase 4 接入）")
         }
     }
 

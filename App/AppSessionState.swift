@@ -3,6 +3,23 @@ import Observation
 import QingzhouCore
 import QingzhouDesignSystem
 import QingzhouSMB
+import QingzhouMedia
+
+struct VideoViewerPayload: Identifiable {
+    let id = UUID()
+    let server: SmbServer
+    let shareName: String
+    let item: SmbFileItem
+    let subtitles: [SmbFileItem]
+}
+
+struct GalleryViewerPayload: Identifiable {
+    let id = UUID()
+    let server: SmbServer
+    let shareName: String
+    let images: [SmbFileItem]
+    let initialIndex: Int
+}
 
 @MainActor
 @Observable
@@ -14,6 +31,11 @@ final class AppSessionState {
     var activeInitialPath: String = ""
     var clipboard: FileClipboard?
     var showTransfersSheet: Bool = false
+
+    // Phase 3 immersive media viewers
+    var videoViewer: VideoViewerPayload?
+    var galleryViewer: GalleryViewerPayload?
+    var showAudioPlayerFullScreen: Bool = false
 
     var isInSecondaryPage: Bool {
         selectedServer != nil || activeHomeCategory != nil
@@ -38,6 +60,31 @@ final class AppSessionState {
         selectedServer = server
         activeInitialPath = SmbPathUtils.normalize(path)
         activeShareName = shareName
+    }
+
+    func openVideo(server: SmbServer, shareName: String, item: SmbFileItem, subtitles: [SmbFileItem] = []) {
+        videoViewer = VideoViewerPayload(server: server, shareName: shareName, item: item, subtitles: subtitles)
+    }
+
+    func openGallery(server: SmbServer, shareName: String, images: [SmbFileItem], initialIndex: Int) {
+        galleryViewer = GalleryViewerPayload(server: server, shareName: shareName, images: images, initialIndex: initialIndex)
+    }
+
+    func openAudio(
+        server: SmbServer,
+        shareName: String,
+        track: SmbFileItem,
+        playlist: [SmbFileItem],
+        lyrics: [SmbFileItem] = []
+    ) {
+        AudioPlaybackManager.shared.play(
+            server: server,
+            shareName: shareName,
+            track: track,
+            playlist: playlist,
+            lyricsInFolder: lyrics
+        )
+        showAudioPlayerFullScreen = true
     }
 
     func navigateBackFromBrowser() {

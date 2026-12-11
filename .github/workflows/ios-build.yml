@@ -27,6 +27,10 @@ jobs:
         working-directory: Packages/QingzhouIndex
         run: swift test
 
+      - name: Run QingzhouMedia parser unit tests
+        working-directory: Packages/QingzhouMedia
+        run: swift test
+
       - name: Install XcodeGen
         run: brew install xcodegen
 

@@ -76,6 +76,46 @@ public actor ThumbnailCache {
         return result
     }
 
+    public func hasCachedThumbnail(for serverId: String, shareName: String, item: SmbFileItem) -> Bool {
+        let key = cacheKey(serverId: serverId, shareName: shareName, path: item.path, modified: item.lastModifiedMillis)
+        if memoryCache.object(forKey: key as NSString) != nil { return true }
+        let diskURL = diskDirectory.appendingPathComponent("\(key).jpg")
+        return FileManager.default.fileExists(atPath: diskURL.path)
+    }
+
+    public func prewarmThumbnails(
+        targets: [(server: SmbServer, shareName: String, item: SmbFileItem)],
+        onProgress: @escaping @Sendable (_ completed: Int, _ total: Int) -> Void
+    ) async {
+        let eligible = targets.filter {
+            $0.item.category == .image &&
+            $0.item.size > 0 &&
+            $0.item.size <= maxThumbnailFileBytes &&
+            !hasCachedThumbnail(for: $0.server.id, shareName: $0.shareName, item: $0.item)
+        }
+        let total = eligible.count
+        guard total > 0 else { return }
+
+        var completed = 0
+        let batchSize = 3
+        for start in stride(from: 0, to: total, by: batchSize) {
+            if Task.isCancelled { break }
+            let end = min(start + batchSize, total)
+            let batch = eligible[start..<end]
+            await withTaskGroup(of: Void.self) { group in
+                for target in batch {
+                    group.addTask {
+                        _ = await self.thumbnail(for: target.server, shareName: target.shareName, item: target.item)
+                    }
+                }
+                for await _ in group {
+                    completed += 1
+                    onProgress(completed, total)
+                }
+            }
+        }
+    }
+
     public func clearAll() {
         memoryCache.removeAllObjects()
         try? FileManager.default.removeItem(at: diskDirectory)
