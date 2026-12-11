@@ -1,8 +1,11 @@
 import SwiftUI
 import QingzhouCore
 import QingzhouDesignSystem
+import QingzhouSMB
 
 struct HomeView: View {
+    let onOpenServer: (SmbServer) -> Void
+
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var searchText = ""
@@ -24,6 +27,7 @@ struct HomeView: View {
 
     var body: some View {
         let palette = QingzhouPalette.current(for: colorScheme)
+        let savedServers = ServerRepository.shared.servers
         let columns = Array(
             repeating: GridItem(.flexible(), spacing: 14),
             count: sizeClass == .regular ? 4 : 2
@@ -32,7 +36,6 @@ struct HomeView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    // Header
                     VStack(alignment: .leading, spacing: 4) {
                         Text("轻舟")
                             .font(.system(size: 32, weight: .bold, design: .rounded))
@@ -42,7 +45,6 @@ struct HomeView: View {
                             .foregroundStyle(palette.onSurfaceVariant)
                     }
 
-                    // Global search bar placeholder (Phase 2 FTS5)
                     HStack(spacing: 10) {
                         Image(systemName: "magnifyingglass")
                             .foregroundStyle(palette.onSurfaceVariant)
@@ -57,7 +59,6 @@ struct HomeView: View {
                             .strokeBorder(palette.outline.opacity(0.35), lineWidth: 1)
                     )
 
-                    // 4 Media Aggregation Cards
                     LazyVGrid(columns: columns, spacing: 14) {
                         ForEach(mediaHubs) { item in
                             VStack(alignment: .leading, spacing: 10) {
@@ -85,12 +86,46 @@ struct HomeView: View {
                         }
                     }
 
-                    // Phase 0 Verification Banner
+                    // Quick access to saved SMB devices
+                    if !savedServers.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("快捷连接")
+                                .font(.headline)
+                                .foregroundStyle(palette.onBackground)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 12) {
+                                    ForEach(savedServers) { server in
+                                        Button {
+                                            onOpenServer(server)
+                                        } label: {
+                                            HStack(spacing: 10) {
+                                                Image(systemName: "server.rack")
+                                                    .foregroundStyle(palette.primary)
+                                                VStack(alignment: .leading, spacing: 2) {
+                                                    Text(server.name)
+                                                        .font(.subheadline.weight(.semibold))
+                                                        .foregroundStyle(palette.onBackground)
+                                                    Text(server.hostDisplay)
+                                                        .font(.caption2)
+                                                        .foregroundStyle(palette.onSurfaceVariant)
+                                                }
+                                            }
+                                            .padding(.horizontal, 14)
+                                            .padding(.vertical, 10)
+                                            .background(palette.surfaceLowest.opacity(0.86), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     VStack(alignment: .leading, spacing: 8) {
-                        Label("Phase 0 工程骨架已就绪", systemImage: "checkmark.seal.fill")
+                        Label("Phase 1：SMB2/3 连接与传输引擎已上线", systemImage: "bolt.horizontal.circle.fill")
                             .font(.headline)
                             .foregroundStyle(palette.tertiary)
-                        Text("当前为轻舟 iOS / iPadOS Phase 0 真机验证包，已验证极光柔雾视觉、悬浮玻璃 Dock、iPad 响应式布局与内置诊断日志。下一步（Phase 1）将接入 libsmb2 / AMSMB2 局域网连接与传输引擎。")
+                        Text("切换到下方「设备」标签，可一键扫描局域网 Windows / macOS / NAS，自动枚举共享目录并支持多任务下载到「文件」App（我的 iPad → 轻舟）与上传。")
                             .font(.footnote)
                             .foregroundStyle(palette.onSurfaceVariant)
                     }

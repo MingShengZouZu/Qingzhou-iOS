@@ -6,6 +6,7 @@ import QingzhouDesignSystem
 struct SettingsView: View {
     @AppStorage("qz_theme_mode") private var themeModeRaw: String = ThemeMode.system.rawValue
     @AppStorage("qz_reduce_motion") private var reduceMotion: Bool = false
+    @AppStorage("qz_show_hidden_files") private var showHiddenFiles: Bool = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var showDebugConsole = false
@@ -49,7 +50,28 @@ struct SettingsView: View {
                     .padding(16)
                     .background(palette.surfaceLowest.opacity(0.86), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
 
-                    // Diagnostics card (essential for Windows + iPad development)
+                    // Browser preferences
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("文件浏览")
+                            .font(.headline)
+                            .foregroundStyle(palette.onBackground)
+
+                        Toggle("显示隐藏文件（以 . 开头）", isOn: $showHiddenFiles)
+                            .tint(palette.primary)
+
+                        HStack {
+                            Text("默认下载目录")
+                                .foregroundStyle(palette.onSurfaceVariant)
+                            Spacer()
+                            Text("我的 iPad / 轻舟 / Downloads")
+                                .font(.caption)
+                                .foregroundStyle(palette.onBackground)
+                        }
+                    }
+                    .padding(16)
+                    .background(palette.surfaceLowest.opacity(0.86), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+
+                    // Diagnostics card
                     VStack(alignment: .leading, spacing: 12) {
                         Text("开发与真机诊断")
                             .font(.headline)

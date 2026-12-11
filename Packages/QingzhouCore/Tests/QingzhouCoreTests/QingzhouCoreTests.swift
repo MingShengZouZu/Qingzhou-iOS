@@ -29,4 +29,14 @@ final class QingzhouCoreTests: XCTestCase {
         XCTAssertEqual(SmbPathUtils.formatSize(1024 * 1024), "1.0 MB")
         XCTAssertEqual(SmbPathUtils.formatSpeed(2 * 1024 * 1024), "2.0 MB/s")
     }
+
+    func testFileListSorterFoldersFirstAndHiddenFilter() {
+        let items = [
+            SmbFileItem(name: ".DS_Store", path: ".DS_Store", isDirectory: false, size: 10, lastModifiedMillis: 0),
+            SmbFileItem(name: "b.txt", path: "b.txt", isDirectory: false, size: 20, lastModifiedMillis: 0),
+            SmbFileItem(name: "Alpha", path: "Alpha", isDirectory: true, size: 0, lastModifiedMillis: 0),
+        ]
+        let sorted = FileListSorter.filterAndSort(items: items, query: "", sort: SortConfig(), showHidden: false)
+        XCTAssertEqual(sorted.map(\.name), ["Alpha", "b.txt"])
+    }
 }
