@@ -31,23 +31,36 @@ struct RootTabView: View {
                             withAnimation(effectiveReduceMotion ? nil : .easeInOut(duration: 0.22)) {
                                 session.closeServer()
                             }
+                        },
+                        onOpenTransfers: {
+                            session.showTransfersSheet = true
                         }
                     )
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                 } else {
                     switch session.activeTab {
                     case .home:
-                        HomeView(onOpenServer: { srv in
-                            withAnimation(effectiveReduceMotion ? nil : .easeInOut(duration: 0.22)) {
-                                session.openServer(srv)
+                        HomeView(
+                            onOpenServer: { srv in
+                                withAnimation(effectiveReduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                                    session.openServer(srv)
+                                }
+                            },
+                            onOpenTransfers: {
+                                session.showTransfersSheet = true
                             }
-                        })
+                        )
                     case .devices:
-                        DevicesView(onOpenServer: { srv in
-                            withAnimation(effectiveReduceMotion ? nil : .easeInOut(duration: 0.22)) {
-                                session.openServer(srv)
+                        DevicesView(
+                            onOpenServer: { srv in
+                                withAnimation(effectiveReduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                                    session.openServer(srv)
+                                }
+                            },
+                            onOpenTransfers: {
+                                session.showTransfersSheet = true
                             }
-                        })
+                        )
                     case .settings:
                         SettingsView()
                     }
@@ -64,13 +77,6 @@ struct RootTabView: View {
                 .padding(.bottom, 16)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-        }
-        .overlay(alignment: .topTrailing) {
-            TransferCapsuleButton {
-                session.showTransfersSheet = true
-            }
-            .padding(.top, 10)
-            .padding(.trailing, 18)
         }
         .sheet(isPresented: $session.showTransfersSheet) {
             TransfersSheetView()

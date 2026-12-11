@@ -6,10 +6,10 @@ import QingzhouCore
 
 public struct DiscoveredLanHost: Identifiable, Hashable, Sendable {
     public var id: String { "\(host):\(port)" }
-    public let name: String
+    public var name: String
     public let host: String
     public let port: Int
-    public let source: String
+    public var source: String
 
     public init(name: String, host: String, port: Int = 445, source: String) {
         self.name = name
@@ -19,7 +19,8 @@ public struct DiscoveredLanHost: Identifiable, Hashable, Sendable {
     }
 }
 
-/// Discovers SMB devices on the local network via Bonjour (`_smb._tcp`) + concurrent TCP 445 subnet scan.
+/// Discovers SMB devices on the local network via Bonjour (`_smb._tcp`) + concurrent TCP 445 subnet scan,
+/// resolving friendly device names separately from IPv4 addresses and warming up iOS Local Network permission.
 @MainActor
 @Observable
 public final class LanScanner {
@@ -38,7 +39,7 @@ public final class LanScanner {
         discovered = []
         isScanning = true
         scanProgress = 0
-        statusText = "正在通过 Bonjour 与 445 端口扫描局域网..."
+        statusText = "正在触发局域网权限并发现 SMB 设备..."
         DebugLogStore.shared.log(.info, tag: "LanScanner", "开始局域网 SMB 设备发现")
 
         startBonjourBrowser()
@@ -46,6 +47,13 @@ public final class LanScanner {
         scanTask = Task { [weak self] in
             guard let self else { return }
             if let subnet = Self.localIPv4Subnet() {
+                // Warm up iOS Local Network permission dialog before starting the /24 sweep
+                // so the very first scan doesn't fail early while the user is tapping "Allow".
+                let gateway = "\(subnet.prefix).1"
+                _ = await Self.probeOnline(host: gateway, port: 445, timeoutMillis: 1500)
+                if Task.isCancelled { return }
+
+                self.statusText = "正在扫描 \(subnet.prefix).1 ~ 254 (端口 445)..."
                 await self.scanSubnet(prefix: subnet.prefix, localHostOctet: subnet.lastOctet)
             } else {
                 self.statusText = "未检测到 Wi-Fi 局域网 IPv4，仅使用 Bonjour 发现"
@@ -108,12 +116,20 @@ public final class LanScanner {
         let browser = NWBrowser(for: .bonjour(type: "_smb._tcp", domain: nil), using: params)
         browser.browseResultsChangedHandler = { [weak self] results, _ in
             for result in results {
-                if case let .service(name, _, _, _) = result.endpoint {
-                    let hostCandidate = "\(name).local"
-                    Task { @MainActor [weak self] in
-                        self?.appendDiscovered(
-                            DiscoveredLanHost(name: name, host: hostCandidate, port: 445, source: "Bonjour")
-                        )
+                if case let .service(serviceName, _, _, _) = result.endpoint {
+                    let localHostName = "\(serviceName).local"
+                    Task.detached { [weak self] in
+                        let resolvedIP = Self.resolveIPv4(forHostname: localHostName) ?? localHostName
+                        await MainActor.run {
+                            self?.mergeDiscovered(
+                                DiscoveredLanHost(
+                                    name: serviceName,
+                                    host: resolvedIP,
+                                    port: 445,
+                                    source: "Bonjour"
+                                )
+                            )
+                        }
                     }
                 }
             }
@@ -133,19 +149,22 @@ public final class LanScanner {
             let endIdx = min(startIdx + batchSize, targets.count)
             let batch = targets[startIdx..<endIdx]
 
-            await withTaskGroup(of: String?.self) { group in
+            await withTaskGroup(of: (String, String?)?.self) { group in
                 for ip in batch {
                     group.addTask {
-                        let online = await Self.probeOnline(host: ip, port: 445, timeoutMillis: 450)
-                        return online ? ip : nil
+                        let online = await Self.probeOnline(host: ip, port: 445, timeoutMillis: 550)
+                        guard online else { return nil }
+                        let hostName = Self.reverseLookupHostname(forIPv4: ip)
+                        return (ip, hostName)
                     }
                 }
                 for await hit in group {
                     completed += 1
                     self.scanProgress = min(Double(completed) / total, 0.99)
-                    if let ip = hit {
-                        self.appendDiscovered(
-                            DiscoveredLanHost(name: ip, host: ip, port: 445, source: "TCP 445")
+                    if let (ip, resolvedName) = hit {
+                        let friendlyName = Self.cleanDisplayName(resolvedName) ?? "SMB 设备 (\(ip.split(separator: ".").last.map(String.init) ?? ip))"
+                        self.mergeDiscovered(
+                            DiscoveredLanHost(name: friendlyName, host: ip, port: 445, source: "TCP 445")
                         )
                     }
                 }
@@ -153,13 +172,93 @@ public final class LanScanner {
         }
     }
 
-    private func appendDiscovered(_ item: DiscoveredLanHost) {
-        if !discovered.contains(where: { $0.host.caseInsensitiveCompare(item.host) == .orderedSame }) {
-            discovered.append(item)
+    private func mergeDiscovered(_ incoming: DiscoveredLanHost) {
+        if let idx = discovered.firstIndex(where: { $0.host.caseInsensitiveCompare(incoming.host) == .orderedSame }) {
+            // Prefer Bonjour's real friendly device name over a generic TCP 445 fallback name
+            if incoming.source == "Bonjour" || discovered[idx].name.hasPrefix("SMB 设备") {
+                discovered[idx].name = incoming.name
+            }
+            if !discovered[idx].source.contains(incoming.source) {
+                discovered[idx].source = "\(discovered[idx].source) · \(incoming.source)"
+            }
+        } else {
+            discovered.append(incoming)
         }
     }
 
-    private static func localIPv4Subnet() -> (prefix: String, lastOctet: Int)? {
+    private nonisolated static func cleanDisplayName(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.isEmpty { return nil }
+        if cleaned.lowercased().hasSuffix(".local") {
+            cleaned = String(cleaned.dropLast(6))
+        }
+        if cleaned.lowercased().hasSuffix(".lan") {
+            cleaned = String(cleaned.dropLast(4))
+        }
+        // Ignore if reverse lookup just echoed back an IPv4 address
+        if cleaned.split(separator: ".").count == 4, cleaned.allSatisfy({ $0.isNumber || $0 == "." }) {
+            return nil
+        }
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
+    private nonisolated static func resolveIPv4(forHostname hostname: String) -> String? {
+        var hints = addrinfo(
+            ai_flags: 0,
+            ai_family: AF_INET,
+            ai_socktype: SOCK_STREAM,
+            ai_protocol: 0,
+            ai_addrlen: 0,
+            ai_canonname: nil,
+            ai_addr: nil,
+            ai_next: nil
+        )
+        var res: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(hostname, nil, &hints, &res) == 0, let first = res else { return nil }
+        defer { freeaddrinfo(first) }
+
+        var hostBuf = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+        if getnameinfo(
+            first.pointee.ai_addr,
+            first.pointee.ai_addrlen,
+            &hostBuf,
+            socklen_t(hostBuf.count),
+            nil,
+            0,
+            NI_NUMERICHOST
+        ) == 0 {
+            let ip = String(cString: hostBuf)
+            return ip.isEmpty ? nil : ip
+        }
+        return nil
+    }
+
+    private nonisolated static func reverseLookupHostname(forIPv4 ip: String) -> String? {
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        guard inet_pton(AF_INET, ip, &addr.sin_addr) == 1 else { return nil }
+
+        var hostBuf = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+        let result = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { saPtr in
+                getnameinfo(
+                    saPtr,
+                    socklen_t(MemoryLayout<sockaddr_in>.size),
+                    &hostBuf,
+                    socklen_t(hostBuf.count),
+                    nil,
+                    0,
+                    NI_NAMEREQD
+                )
+            }
+        }
+        guard result == 0 else { return nil }
+        return String(cString: hostBuf)
+    }
+
+    private nonisolated static func localIPv4Subnet() -> (prefix: String, lastOctet: Int)? {
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr else { return nil }
         defer { freeifaddrs(ifaddr) }

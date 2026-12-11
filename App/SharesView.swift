@@ -7,6 +7,7 @@ struct SharesView: View {
     let server: SmbServer
     let onSelectShare: (String) -> Void
     let onBack: () -> Void
+    let onOpenTransfers: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -42,6 +43,8 @@ struct SharesView: View {
                 }
 
                 Spacer()
+
+                TransferCapsuleButton(onTap: onOpenTransfers)
 
                 Button {
                     Task { await loadShares() }

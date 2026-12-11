@@ -3,15 +3,44 @@ import QingzhouCore
 import QingzhouDesignSystem
 import QingzhouSMB
 
+private struct ServerEditorDraft: Identifiable {
+    let id = UUID()
+    let existingServer: SmbServer?
+    let prefilledName: String
+    let prefilledHost: String
+    let prefilledPort: Int
+
+    init(existingServer: SmbServer) {
+        self.existingServer = existingServer
+        self.prefilledName = existingServer.name
+        self.prefilledHost = existingServer.host
+        self.prefilledPort = existingServer.port
+    }
+
+    init(discovered: DiscoveredLanHost) {
+        self.existingServer = nil
+        self.prefilledName = discovered.name
+        self.prefilledHost = discovered.host
+        self.prefilledPort = discovered.port
+    }
+
+    init() {
+        self.existingServer = nil
+        self.prefilledName = ""
+        self.prefilledHost = ""
+        self.prefilledPort = 445
+    }
+}
+
 struct DevicesView: View {
     let onOpenServer: (SmbServer) -> Void
+    let onOpenTransfers: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var onlineStatus: [String: Bool] = [:]
     @State private var showLanSheet = false
-    @State private var showEditorSheet = false
-    @State private var editingServer: SmbServer?
+    @State private var editorDraft: ServerEditorDraft?
 
     var body: some View {
         let repo = ServerRepository.shared
@@ -31,26 +60,27 @@ struct DevicesView: View {
                         }
                         Spacer()
 
+                        TransferCapsuleButton(onTap: onOpenTransfers)
+
                         Button {
                             showLanSheet = true
                         } label: {
                             Label("扫描局域网", systemImage: "dot.radiowaves.left.and.right")
                                 .font(.subheadline.weight(.semibold))
                                 .padding(.horizontal, 12)
-                                .padding(.vertical, 10)
+                                .padding(.vertical, 9)
                                 .background(palette.primaryContainer.opacity(0.85), in: Capsule())
                                 .foregroundStyle(palette.primary)
                         }
                         .buttonStyle(.plain)
 
                         Button {
-                            editingServer = nil
-                            showEditorSheet = true
+                            editorDraft = ServerEditorDraft()
                         } label: {
                             Label("添加", systemImage: "plus")
                                 .font(.subheadline.weight(.semibold))
                                 .padding(.horizontal, 14)
-                                .padding(.vertical, 10)
+                                .padding(.vertical, 9)
                                 .background(palette.primary, in: Capsule())
                                 .foregroundStyle(.white)
                         }
@@ -99,14 +129,16 @@ struct DevicesView: View {
             .sheet(isPresented: $showLanSheet) {
                 LanDiscoverySheet { host in
                     showLanSheet = false
-                    editingServer = SmbServer(name: host.name, host: host.host, port: host.port)
-                    showEditorSheet = true
+                    // Present editor cleanly after dismissal using `.sheet(item:)` so fields are always prefilled on first tap
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        editorDraft = ServerEditorDraft(discovered: host)
+                    }
                 }
             }
-            .sheet(isPresented: $showEditorSheet) {
-                ServerEditorSheet(initialServer: editingServer) { saved in
+            .sheet(item: $editorDraft) { draft in
+                ServerEditorSheet(draft: draft) { saved in
                     ServerRepository.shared.upsert(saved)
-                    showEditorSheet = false
+                    editorDraft = nil
                     Task { await refreshOnlineStates() }
                 }
             }
@@ -162,8 +194,7 @@ struct DevicesView: View {
         .buttonStyle(.plain)
         .contextMenu {
             Button {
-                editingServer = server
-                showEditorSheet = true
+                editorDraft = ServerEditorDraft(existingServer: server)
             } label: {
                 Label("编辑服务器", systemImage: "pencil")
             }
@@ -217,7 +248,7 @@ private struct LanDiscoverySheet: View {
                     }
                 }
 
-                Section("发现的设备") {
+                Section("发现的设备（点击自动填入设备名与 IP）") {
                     if scanner.discovered.isEmpty {
                         Text(scanner.isScanning ? "正在探测局域网 Bonjour 与 445 端口..." : "未发现设备，请确认已授予「本地网络」权限")
                             .font(.caption)
@@ -231,7 +262,8 @@ private struct LanDiscoverySheet: View {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(item.name)
                                             .font(.headline)
-                                        Text("\(item.host):\(item.port) · \(item.source)")
+                                            .foregroundStyle(.primary)
+                                        Text("IP / 主机：\(item.host):\(item.port) · \(item.source)")
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                     }
@@ -270,25 +302,39 @@ private struct LanDiscoverySheet: View {
 }
 
 private struct ServerEditorSheet: View {
-    let initialServer: SmbServer?
+    let draft: ServerEditorDraft
     let onSave: (SmbServer) -> Void
     @Environment(\.dismiss) private var dismiss
 
-    @State private var name = ""
-    @State private var host = ""
-    @State private var portText = "445"
-    @State private var shareName = ""
-    @State private var isGuest = false
-    @State private var username = ""
-    @State private var password = ""
-    @State private var domain = ""
+    @State private var name: String
+    @State private var host: String
+    @State private var portText: String
+    @State private var shareName: String
+    @State private var isGuest: Bool
+    @State private var username: String
+    @State private var password: String
+    @State private var domain: String
+
+    init(draft: ServerEditorDraft, onSave: @escaping (SmbServer) -> Void) {
+        self.draft = draft
+        self.onSave = onSave
+        let existing = draft.existingServer
+        _name = State(initialValue: draft.prefilledName)
+        _host = State(initialValue: draft.prefilledHost)
+        _portText = State(initialValue: String(draft.prefilledPort))
+        _shareName = State(initialValue: existing?.shareName ?? "")
+        _isGuest = State(initialValue: existing?.isGuest ?? false)
+        _username = State(initialValue: existing?.username ?? "")
+        _password = State(initialValue: existing?.password ?? "")
+        _domain = State(initialValue: existing?.domain ?? "")
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("基本连接") {
-                    TextField("显示名称（如 客厅 NAS / 书房 PC）", text: $name)
-                    TextField("主机地址（IP 或 .local 主机名）", text: $host)
+                    TextField("设备名称 / 备注（如 客厅 NAS / 书房 PC）", text: $name)
+                    TextField("IP 地址或主机名（如 192.168.1.100）", text: $host)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -312,7 +358,7 @@ private struct ServerEditorSheet: View {
                     }
                 }
             }
-            .navigationTitle(initialServer == nil ? "添加 SMB 设备" : "编辑 SMB 设备")
+            .navigationTitle(draft.existingServer == nil ? "添加 SMB 设备" : "编辑 SMB 设备")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -322,9 +368,10 @@ private struct ServerEditorSheet: View {
                     Button("保存") {
                         let cleanHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !cleanHost.isEmpty else { return }
+                        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
                         let server = SmbServer(
-                            id: initialServer?.id ?? UUID().uuidString,
-                            name: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? cleanHost : name.trimmingCharacters(in: .whitespacesAndNewlines),
+                            id: draft.existingServer?.id ?? UUID().uuidString,
+                            name: cleanName.isEmpty ? cleanHost : cleanName,
                             host: cleanHost,
                             port: Int(portText) ?? 445,
                             shareName: shareName.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -336,18 +383,6 @@ private struct ServerEditorSheet: View {
                         onSave(server)
                     }
                     .disabled(host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-            .onAppear {
-                if let srv = initialServer {
-                    name = srv.name
-                    host = srv.host
-                    portText = String(srv.port)
-                    shareName = srv.shareName
-                    isGuest = srv.isGuest
-                    username = srv.username
-                    password = srv.password
-                    domain = srv.domain
                 }
             }
         }

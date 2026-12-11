@@ -75,6 +75,10 @@ struct BrowserView: View {
 
                 Spacer()
 
+                TransferCapsuleButton {
+                    session.showTransfersSheet = true
+                }
+
                 // View mode toggle
                 Button {
                     viewModeRaw = (viewMode == .list ? BrowserViewMode.grid : BrowserViewMode.list).rawValue

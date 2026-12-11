@@ -3,7 +3,9 @@ import QingzhouCore
 import QingzhouDesignSystem
 import QingzhouSMB
 
-/// Top-right morphing transfer capsule matching Qingzhou's signature active-transfer indicator.
+/// Always-present, non-overlapping toolbar button that sits natively inside page headers:
+/// - Idle: compact circular frosted glass icon button (34x34) so users can always open the Transfer Panel.
+/// - Active transfer: smoothly morphs into a tinted capsule showing active task count & live speed.
 struct TransferCapsuleButton: View {
     let onTap: () -> Void
     @Environment(\.colorScheme) private var colorScheme
@@ -13,36 +15,44 @@ struct TransferCapsuleButton: View {
         let active = manager.activeTasks
         let palette = QingzhouPalette.current(for: colorScheme)
 
-        if !manager.tasks.isEmpty {
-            Button(action: onTap) {
-                HStack(spacing: 8) {
-                    if !active.isEmpty {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .tint(palette.primary)
-                        Text("\(active.count) 任务 · \(SmbPathUtils.formatSpeed(manager.aggregateSpeedBytesPerSec))")
-                            .font(.caption.weight(.semibold).monospacedDigit())
+        Button(action: onTap) {
+            HStack(spacing: 6) {
+                if !active.isEmpty {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(palette.primary)
+                    Text("\(active.count) · \(SmbPathUtils.formatSpeed(manager.aggregateSpeedBytesPerSec))")
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(palette.onBackground)
+                        .lineLimit(1)
+                } else {
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(palette.onBackground)
-                    } else {
-                        Image(systemName: "arrow.up.arrow.down.circle.fill")
-                            .foregroundStyle(palette.tertiary)
-                        Text("传输记录 (\(manager.tasks.count))")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(palette.onBackground)
+                        if !manager.tasks.isEmpty {
+                            Circle()
+                                .fill(palette.tertiary)
+                                .frame(width: 7, height: 7)
+                                .offset(x: 4, y: -3)
+                        }
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(
-                    Capsule()
-                        .strokeBorder(palette.primary.opacity(active.isEmpty ? 0.25 : 0.6), lineWidth: 1)
-                )
-                .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
             }
-            .buttonStyle(.plain)
-            .transition(.scale.combined(with: .opacity))
+            .frame(minWidth: 34, minHeight: 34)
+            .padding(.horizontal, active.isEmpty ? 0 : 10)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(
+                        active.isEmpty ? palette.outline.opacity(0.28) : palette.primary.opacity(0.65),
+                        lineWidth: 1
+                    )
+            )
+            .animation(.spring(response: 0.32, dampingFraction: 0.8), value: active.isEmpty)
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel("传输面板")
     }
 }
 

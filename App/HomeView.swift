@@ -5,6 +5,7 @@ import QingzhouSMB
 
 struct HomeView: View {
     let onOpenServer: (SmbServer) -> Void
+    let onOpenTransfers: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -36,13 +37,17 @@ struct HomeView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("轻舟")
-                            .font(.system(size: 32, weight: .bold, design: .rounded))
-                            .foregroundStyle(palette.onBackground)
-                        Text("局域网 SMB2 / SMB3 影音与文档空间")
-                            .font(.subheadline)
-                            .foregroundStyle(palette.onSurfaceVariant)
+                    HStack(alignment: .center) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("轻舟")
+                                .font(.system(size: 32, weight: .bold, design: .rounded))
+                                .foregroundStyle(palette.onBackground)
+                            Text("局域网 SMB2 / SMB3 影音与文档空间")
+                                .font(.subheadline)
+                                .foregroundStyle(palette.onSurfaceVariant)
+                        }
+                        Spacer()
+                        TransferCapsuleButton(onTap: onOpenTransfers)
                     }
 
                     HStack(spacing: 10) {
