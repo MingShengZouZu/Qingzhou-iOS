@@ -65,7 +65,7 @@ public final class TransferManager {
 
     public init() {}
 
-    public static func downloadsDirectory(for serverName: String) throws -> URL {
+    public nonisolated static func downloadsDirectory(for serverName: String) throws -> URL {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let safeFolder = serverName.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
         let dir = docs.appendingPathComponent("Downloads", isDirectory: true)
@@ -239,7 +239,7 @@ public final class TransferManager {
         cancelFlags.removeValue(forKey: taskId)
     }
 
-    private static func uniqueLocalURL(in directory: URL, fileName: String) -> URL {
+    private nonisolated static func uniqueLocalURL(in directory: URL, fileName: String) -> URL {
         var candidate = directory.appendingPathComponent(fileName)
         if !FileManager.default.fileExists(atPath: candidate.path) {
             return candidate
