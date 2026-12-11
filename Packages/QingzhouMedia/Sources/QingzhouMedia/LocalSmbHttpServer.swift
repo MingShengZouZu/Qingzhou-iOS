@@ -225,6 +225,10 @@ public final class LocalSmbHttpServer: @unchecked Sendable {
             payload.append(chunk)
             sendAndClose(payload, on: connection)
         } catch {
+            let errMsg = error.localizedDescription
+            await MainActor.run {
+                DebugLogStore.shared.log(.error, tag: "HTTPStream", "Range \(rangeStart)-\(rangeEnd) 读取失败: \(errMsg)")
+            }
             sendSimple(status: "502 Bad Gateway", on: connection)
         }
     }

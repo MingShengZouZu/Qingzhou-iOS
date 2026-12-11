@@ -151,6 +151,7 @@ struct MediaCategoryView: View {
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 10)
                                 .background(palette.surfaceLowest.opacity(0.84), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                             }
                             .buttonStyle(.plain)
                             .contextMenu { recordMenu(record) }

@@ -3,10 +3,22 @@ import Foundation
 import UIKit
 import ImageIO
 import CryptoKit
+import Observation
 import QingzhouCore
 import QingzhouSMB
 
-/// Memory + Disk thumbnail cache that lazily fetches image files over SMB and downsamples via ImageIO.
+@MainActor
+@Observable
+public final class ThumbnailCacheNotifier {
+    public static let shared = ThumbnailCacheNotifier()
+    public private(set) var revision: Int = 0
+
+    public func bump() {
+        revision += 1
+    }
+}
+
+/// Memory + Disk thumbnail cache backed by pooled `SmbClientService.readFileData` and ImageIO downsampling.
 public actor ThumbnailCache {
     public static let shared = ThumbnailCache()
 
@@ -21,6 +33,26 @@ public actor ThumbnailCache {
         let dir = caches.appendingPathComponent("QingzhouThumbnails", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         self.diskDirectory = dir
+    }
+
+    public func cachedThumbnailOnly(for serverId: String, shareName: String, item: SmbFileItem) -> UIImage? {
+        let key = cacheKey(serverId: serverId, shareName: shareName, path: item.path, modified: item.lastModifiedMillis)
+        if let cached = memoryCache.object(forKey: key as NSString) {
+            return cached
+        }
+        let diskURL = diskDirectory.appendingPathComponent("\(key).jpg")
+        if let diskData = try? Data(contentsOf: diskURL), let img = UIImage(data: diskData) {
+            memoryCache.setObject(img, forKey: key as NSString)
+            return img
+        }
+        return nil
+    }
+
+    public func hasCachedThumbnail(for serverId: String, shareName: String, item: SmbFileItem) -> Bool {
+        let key = cacheKey(serverId: serverId, shareName: shareName, path: item.path, modified: item.lastModifiedMillis)
+        if memoryCache.object(forKey: key as NSString) != nil { return true }
+        let diskURL = diskDirectory.appendingPathComponent("\(key).jpg")
+        return FileManager.default.fileExists(atPath: diskURL.path)
     }
 
     public func thumbnail(for server: SmbServer, shareName: String, item: SmbFileItem) async -> UIImage? {
@@ -44,18 +76,14 @@ public actor ThumbnailCache {
         }
 
         let task = Task<UIImage?, Never>(priority: .utility) {
-            let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("thumb_\(UUID().uuidString).tmp")
-            defer { try? FileManager.default.removeItem(at: tempURL) }
-
             do {
-                try await SmbClientService.shared.downloadItem(
+                let data = try await SmbClientService.shared.readFileData(
                     server: server,
                     shareName: shareName,
                     remotePath: item.path,
-                    to: tempURL
-                ) { _, _ in true }
-
-                guard let downsampled = Self.downsampleImage(at: tempURL, maxPixelSize: 240) else {
+                    maxBytes: UInt64(max(item.size, 1))
+                )
+                guard let downsampled = Self.downsampleImage(data: data, maxPixelSize: 240) else {
                     return nil
                 }
                 if let jpeg = downsampled.jpegData(compressionQuality: 0.78) {
@@ -63,6 +91,9 @@ public actor ThumbnailCache {
                 }
                 return downsampled
             } catch {
+                await MainActor.run {
+                    DebugLogStore.shared.log(.warn, tag: "Thumb", "缩略图拉取失败 \(item.name): \(error.localizedDescription)")
+                }
                 return nil
             }
         }
@@ -74,13 +105,6 @@ public actor ThumbnailCache {
             memoryCache.setObject(result, forKey: key as NSString)
         }
         return result
-    }
-
-    public func hasCachedThumbnail(for serverId: String, shareName: String, item: SmbFileItem) -> Bool {
-        let key = cacheKey(serverId: serverId, shareName: shareName, path: item.path, modified: item.lastModifiedMillis)
-        if memoryCache.object(forKey: key as NSString) != nil { return true }
-        let diskURL = diskDirectory.appendingPathComponent("\(key).jpg")
-        return FileManager.default.fileExists(atPath: diskURL.path)
     }
 
     public func prewarmThumbnails(
@@ -97,22 +121,32 @@ public actor ThumbnailCache {
         guard total > 0 else { return }
 
         var completed = 0
-        let batchSize = 3
+        var succeeded = 0
+        // Gentle concurrency of 2 over pooled SMB sessions so NAS/Windows stays fast & responsive
+        let batchSize = 2
         for start in stride(from: 0, to: total, by: batchSize) {
             if Task.isCancelled { break }
             let end = min(start + batchSize, total)
             let batch = eligible[start..<end]
-            await withTaskGroup(of: Void.self) { group in
+            await withTaskGroup(of: Bool.self) { group in
                 for target in batch {
                     group.addTask {
-                        _ = await self.thumbnail(for: target.server, shareName: target.shareName, item: target.item)
+                        let img = await self.thumbnail(for: target.server, shareName: target.shareName, item: target.item)
+                        return img != nil
                     }
                 }
-                for await _ in group {
+                for await ok in group {
                     completed += 1
+                    if ok { succeeded += 1 }
                     onProgress(completed, total)
                 }
             }
+            await MainActor.run {
+                ThumbnailCacheNotifier.shared.bump()
+            }
+        }
+        await MainActor.run {
+            DebugLogStore.shared.log(.info, tag: "Thumb", "缩略图预热结束: 成功 \(succeeded)/\(total)")
         }
     }
 
@@ -120,6 +154,9 @@ public actor ThumbnailCache {
         memoryCache.removeAllObjects()
         try? FileManager.default.removeItem(at: diskDirectory)
         try? FileManager.default.createDirectory(at: diskDirectory, withIntermediateDirectories: true)
+        Task { @MainActor in
+            ThumbnailCacheNotifier.shared.bump()
+        }
     }
 
     private func cacheKey(serverId: String, shareName: String, path: String, modified: Int64) -> String {
@@ -128,9 +165,9 @@ public actor ThumbnailCache {
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    private static func downsampleImage(at url: URL, maxPixelSize: CGFloat) -> UIImage? {
+    private static func downsampleImage(data: Data, maxPixelSize: CGFloat) -> UIImage? {
         let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions as CFDictionary) else {
+        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions as CFDictionary) else {
             return nil
         }
         let thumbOptions: [CFString: Any] = [

@@ -22,9 +22,13 @@ public enum SmbClientError: LocalizedError, Sendable {
     }
 }
 
-/// Async SMB2 / SMB3 client backed by `AMSMB2` (`libsmb2`).
-public final class SmbClientService: Sendable {
+/// Thread-safe SMB2 / SMB3 client backed by `AMSMB2` (`libsmb2`) with per-(server, share) session pooling
+/// so concurrent thumbnail fetches and HTTP range streaming do not exhaust Windows/NAS SMB session limits.
+public final class SmbClientService: @unchecked Sendable {
     public static let shared = SmbClientService()
+
+    private let poolLock = NSLock()
+    private var sharePool: [String: SMB2Manager] = [:]
 
     public init() {}
 
@@ -55,6 +59,54 @@ public final class SmbClientService: Sendable {
         return manager
     }
 
+    private func pooledManager(for server: SmbServer, shareName: String) async throws -> SMB2Manager {
+        guard !shareName.isEmpty else { throw SmbClientError.emptyShareName }
+        let key = "\(server.id)|\(server.host)|\(server.port)|\(server.username)|\(shareName)"
+
+        poolLock.lock()
+        if let existing = sharePool[key] {
+            poolLock.unlock()
+            return existing
+        }
+        poolLock.unlock()
+
+        let manager = try makeManager(for: server)
+        try await manager.connectShare(name: shareName)
+
+        poolLock.lock()
+        sharePool[key] = manager
+        poolLock.unlock()
+        return manager
+    }
+
+    public func invalidatePool(for serverId: String? = nil) {
+        poolLock.lock()
+        if let serverId {
+            for key in sharePool.keys where key.hasPrefix("\(serverId)|") {
+                sharePool.removeValue(forKey: key)
+            }
+        } else {
+            sharePool.removeAll()
+        }
+        poolLock.unlock()
+    }
+
+    private func withPooledManager<T>(
+        server: SmbServer,
+        shareName: String,
+        operation: (SMB2Manager) async throws -> T
+    ) async throws -> T {
+        let manager = try await pooledManager(for: server, shareName: shareName)
+        do {
+            return try await operation(manager)
+        } catch {
+            // Evict potentially stale SMB session and retry once on a fresh connection
+            invalidatePool(for: server.id)
+            let fresh = try await pooledManager(for: server, shareName: shareName)
+            return try await operation(fresh)
+        }
+    }
+
     public static func toAMSMB2Path(_ path: String) -> String {
         SmbPathUtils.normalize(path).replacingOccurrences(of: "\\", with: "/")
     }
@@ -76,11 +128,10 @@ public final class SmbClientService: Sendable {
     }
 
     public func listDirectory(server: SmbServer, shareName: String, path: String) async throws -> [SmbFileItem] {
-        guard !shareName.isEmpty else { throw SmbClientError.emptyShareName }
-        let manager = try makeManager(for: server)
-        try await manager.connectShare(name: shareName)
         let amsmbPath = Self.toAMSMB2Path(path)
-        let entries = try await manager.contentsOfDirectory(atPath: amsmbPath, recursive: false)
+        let entries = try await withPooledManager(server: server, shareName: shareName) { manager in
+            try await manager.contentsOfDirectory(atPath: amsmbPath, recursive: false)
+        }
 
         var items: [SmbFileItem] = []
         items.reserveCapacity(entries.count)
@@ -110,18 +161,18 @@ public final class SmbClientService: Sendable {
     }
 
     public func createDirectory(server: SmbServer, shareName: String, path: String) async throws {
-        let manager = try makeManager(for: server)
-        try await manager.connectShare(name: shareName)
-        try await manager.createDirectory(atPath: Self.toAMSMB2Path(path))
+        try await withPooledManager(server: server, shareName: shareName) { manager in
+            try await manager.createDirectory(atPath: Self.toAMSMB2Path(path))
+        }
         await MainActor.run {
             DebugLogStore.shared.log(.info, tag: "SMB", "新建目录: /\(shareName)/\(Self.toAMSMB2Path(path))")
         }
     }
 
     public func moveItem(server: SmbServer, shareName: String, fromPath: String, toPath: String) async throws {
-        let manager = try makeManager(for: server)
-        try await manager.connectShare(name: shareName)
-        try await manager.moveItem(atPath: Self.toAMSMB2Path(fromPath), toPath: Self.toAMSMB2Path(toPath))
+        try await withPooledManager(server: server, shareName: shareName) { manager in
+            try await manager.moveItem(atPath: Self.toAMSMB2Path(fromPath), toPath: Self.toAMSMB2Path(toPath))
+        }
         await MainActor.run {
             DebugLogStore.shared.log(.info, tag: "SMB", "移动/重命名: \(fromPath) -> \(toPath)")
         }
@@ -134,27 +185,27 @@ public final class SmbClientService: Sendable {
         toPath: String,
         recursive: Bool
     ) async throws {
-        let manager = try makeManager(for: server)
-        try await manager.connectShare(name: shareName)
-        try await manager.copyItem(
-            atPath: Self.toAMSMB2Path(fromPath),
-            toPath: Self.toAMSMB2Path(toPath),
-            recursive: recursive,
-            progress: nil
-        )
+        try await withPooledManager(server: server, shareName: shareName) { manager in
+            try await manager.copyItem(
+                atPath: Self.toAMSMB2Path(fromPath),
+                toPath: Self.toAMSMB2Path(toPath),
+                recursive: recursive,
+                progress: nil
+            )
+        }
         await MainActor.run {
             DebugLogStore.shared.log(.info, tag: "SMB", "复制: \(fromPath) -> \(toPath)")
         }
     }
 
     public func removeItem(server: SmbServer, shareName: String, path: String, isDirectory: Bool) async throws {
-        let manager = try makeManager(for: server)
-        try await manager.connectShare(name: shareName)
         let target = Self.toAMSMB2Path(path)
-        if isDirectory {
-            try await manager.removeDirectory(atPath: target, recursive: true)
-        } else {
-            try await manager.removeItem(atPath: target)
+        try await withPooledManager(server: server, shareName: shareName) { manager in
+            if isDirectory {
+                try await manager.removeDirectory(atPath: target, recursive: true)
+            } else {
+                try await manager.removeItem(atPath: target)
+            }
         }
         await MainActor.run {
             DebugLogStore.shared.log(.info, tag: "SMB", "删除: /\(shareName)/\(target)")
@@ -168,6 +219,7 @@ public final class SmbClientService: Sendable {
         to localURL: URL,
         onProgress: @escaping @Sendable (_ bytes: Int64, _ total: Int64) -> Bool
     ) async throws {
+        // Dedicated manager for long-running user downloads so cancellation doesn't disturb pooled reads
         let manager = try makeManager(for: server)
         try await manager.connectShare(name: shareName)
         try await manager.downloadItem(
@@ -200,9 +252,9 @@ public final class SmbClientService: Sendable {
         remotePath: String,
         range: ClosedRange<UInt64>
     ) async throws -> Data {
-        let manager = try makeManager(for: server)
-        try await manager.connectShare(name: shareName)
-        return try await manager.contents(atPath: Self.toAMSMB2Path(remotePath), range: range)
+        try await withPooledManager(server: server, shareName: shareName) { manager in
+            try await manager.contents(atPath: Self.toAMSMB2Path(remotePath), range: range)
+        }
     }
 
     /// Reads a complete small file (e.g., subtitle, LRC lyrics, or image) up to `maxBytes`.
@@ -212,9 +264,9 @@ public final class SmbClientService: Sendable {
         remotePath: String,
         maxBytes: UInt64 = 25 * 1024 * 1024
     ) async throws -> Data {
-        let manager = try makeManager(for: server)
-        try await manager.connectShare(name: shareName)
         let end = maxBytes > 0 ? maxBytes - 1 : 0
-        return try await manager.contents(atPath: Self.toAMSMB2Path(remotePath), range: UInt64(0)...end)
+        return try await withPooledManager(server: server, shareName: shareName) { manager in
+            try await manager.contents(atPath: Self.toAMSMB2Path(remotePath), range: UInt64(0)...end)
+        }
     }
 }

@@ -16,6 +16,7 @@ struct SmbThumbnailView: View {
 
     var body: some View {
         let accent = QingzhouCategoryAccent.color(for: item.category)
+        let cacheRev = ThumbnailCacheNotifier.shared.revision
         ZStack {
             if let image {
                 Image(uiImage: image)
@@ -31,11 +32,12 @@ struct SmbThumbnailView: View {
                     .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             }
         }
-        .task(id: "\(server?.id ?? "")|\(shareName)|\(item.path)|\(enableThumbnails)") {
+        .task(id: "\(server?.id ?? "")|\(shareName)|\(item.path)|\(enableThumbnails)|\(cacheRev)") {
             guard enableThumbnails, item.category == .image, let server else {
-                image = nil
+                if !enableThumbnails { image = nil }
                 return
             }
+            if image != nil { return }
             image = await ThumbnailCache.shared.thumbnail(for: server, shareName: shareName, item: item)
         }
     }

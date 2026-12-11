@@ -152,6 +152,7 @@ struct HomeView: View {
                                         RoundedRectangle(cornerRadius: 20, style: .continuous)
                                             .strokeBorder(palette.outline.opacity(0.28), lineWidth: 1)
                                     )
+                                    .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                                 }
                                 .buttonStyle(.plain)
                             }

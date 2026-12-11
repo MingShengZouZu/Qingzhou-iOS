@@ -24,10 +24,12 @@ private struct ZoomableImageScrollView: UIViewRepresentable {
         scroll.addSubview(imageView)
 
         NSLayoutConstraint.activate([
+            imageView.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+            imageView.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+            imageView.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            imageView.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
             imageView.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
             imageView.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor),
-            imageView.centerXAnchor.constraint(equalTo: scroll.contentLayoutGuide.centerXAnchor),
-            imageView.centerYAnchor.constraint(equalTo: scroll.contentLayoutGuide.centerYAnchor),
         ])
 
         context.coordinator.imageView = imageView
