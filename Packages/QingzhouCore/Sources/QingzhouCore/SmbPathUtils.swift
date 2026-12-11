@@ -37,6 +37,15 @@ public enum SmbPathUtils {
         return String(normalized[..<idx])
     }
 
+    public static func name(of path: String) -> String {
+        let normalized = normalize(path)
+        guard !normalized.isEmpty else { return "" }
+        if let idx = normalized.lastIndex(of: "\\") {
+            return String(normalized[normalized.index(after: idx)...])
+        }
+        return normalized
+    }
+
     public static func breadcrumbs(for path: String, rootLabel: String = "根目录") -> [BreadcrumbSegment] {
         let normalized = normalize(path)
         var result = [BreadcrumbSegment(label: rootLabel, path: "")]
