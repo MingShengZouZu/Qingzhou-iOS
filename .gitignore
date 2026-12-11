@@ -1,0 +1,19 @@
+# Xcode
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+DerivedData/
+build/
+.build/
+.swiftpm/
+
+# macOS
+.DS_Store
+
+# Signing & Secrets
+*.p12
+*.mobileprovision
+*.cer
+*.ipa
+.env
+.env.local
